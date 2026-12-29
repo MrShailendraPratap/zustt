@@ -1,6 +1,6 @@
 {
   "projects": {
-    "default": "inspired-smithy-gtpdm",
-    "production": "inspired-smithy-gtpdm"
+    "default": "zusttcloud",
+    "production": "zusttcloud"
   }
 }

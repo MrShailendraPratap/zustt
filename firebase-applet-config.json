@@ -1,11 +1,12 @@
 {
-  "apiKey": "AIzaSyDuJNcICNECEZ0qJuTG186bdAZHjeByG-E",
-  "appId": "1:896899925878:web:5ed5d2bd4d8d26aa005c57",
-  "authDomain": "inspired-smithy-gtpdm.firebaseapp.com",
-  "messagingSenderId": "896899925878",
-  "projectId": "inspired-smithy-gtpdm",
-  "projectNumber": "896899925878",
-  "storageBucket": "inspired-smithy-gtpdm.firebasestorage.app",
-  "firestoreDatabaseId": "zustt-db",
+  "apiKey": "AIzaSyC5aJYdgwEtJxofenlRYoWDYEl4FXL_Ff8",
+  "appId": "1:152501894233:web:c40ba71ec87b701aa9c548",
+  "authDomain": "zusttcloud.firebaseapp.com",
+  "measurementId": "G-NZPQT5TZ7T",
+  "messagingSenderId": "152501894233",
+  "projectId": "zusttcloud",
+  "projectNumber": "152501894233",
+  "storageBucket": "zusttcloud.firebasestorage.app",
+  "firestoreDatabaseId": "(default)",
   "version": "2"
 }
