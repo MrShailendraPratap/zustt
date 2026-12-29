@@ -221,6 +221,79 @@ const now = Date.now();
 
 export const INITIAL_ROOMS: Room[] = [
   {
+    id: "9402817",
+    hostId: MOCK_USERS[0].id,
+    hostName: MOCK_USERS[0].name,
+    hostInitials: MOCK_USERS[0].initials,
+    hostColor: "#2d2316",
+    thumbnail: "/images/hero-midnight-space.jpg",
+    viewerCount: 218,
+    createdAt: now - 1000 * 60 * 110,
+    isPopular: true,
+    isFeatured: true,
+    description:
+      "Settle into the velvet lounge for curated 4K cosmos documentaries, ambient score essays, and quiet late-night voice commentary across twelve seats.",
+    isFollowed: true,
+    isJoined: true,
+    lastVisitedAt: now - 1000 * 60 * 5,
+    settings: {
+      title: "Midnight Space & Science Shorts",
+      announcement:
+        "Tonight's double feature: deep-space visuals, open cinema shorts, and relaxed voice commentary.",
+      mode: "Video",
+      tag: "Friends",
+      theme: "Midnight",
+      partnerSeatEnabled: true,
+      banTextChatting: false,
+      banPhotoChatting: false,
+      banRedPacket: false,
+      hasPassword: false,
+      pin: "2222",
+    },
+    seats: buildEmptySeats(
+      [
+        { index: 0, user: MOCK_USERS[0], isSpeaking: true },
+        { index: 1, user: MOCK_USERS[6], isSpeaking: false },
+        { index: 2, user: MOCK_USERS[2], isSpeaking: true },
+        { index: 3, user: MOCK_USERS[3], isMuted: true },
+        { index: 4, user: MOCK_USERS[1], isMuted: false },
+        { index: 5, user: MOCK_USERS[4], isMuted: true },
+      ],
+      [11]
+    ),
+    queue: [
+      createQueueItem("LXb3EKWsInQ", MOCK_USERS[0].name, MOCK_USERS[0].id),
+      createQueueItem("aqz-KE-bpKQ", MOCK_USERS[6].name, MOCK_USERS[6].id),
+      createQueueItem("eRsGyueVLvQ", MOCK_USERS[2].name, MOCK_USERS[2].id),
+    ],
+    playback: {
+      currentVideoId: "LXb3EKWsInQ",
+      isPlaying: false,
+      currentTime: 0,
+      updatedAt: now - 1000 * 60 * 4,
+      updatedBy: MOCK_USERS[0].name,
+    },
+    messages: [
+      {
+        id: "ms1",
+        roomId: "9402817",
+        type: "text",
+        sender: MOCK_USERS[0],
+        text: "Welcome to VelvetSalon's featured midnight screening. Take any open gold seat to join on voice.",
+        timestamp: now - 1000 * 60 * 18,
+      },
+      {
+        id: "ms2",
+        roomId: "9402817",
+        type: "text",
+        sender: MOCK_USERS[6],
+        text: "@Maya Lin the 4K visuals look extraordinary tonight. Queued Sintel for after this!",
+        timestamp: now - 1000 * 60 * 9,
+        mentions: ["Maya Lin"],
+      },
+    ],
+  },
+  {
     id: "7428193",
     hostId: MOCK_USERS[0].id,
     hostName: MOCK_USERS[0].name,
@@ -574,9 +647,9 @@ export const INITIAL_ROOMS: Room[] = [
 export const INITIAL_PERSISTED_STATE: PersistedState = {
   currentUser: CURRENT_USER,
   rooms: INITIAL_ROOMS,
-  recentRoomIds: ["7428193", "5182940"],
-  joinedRoomIds: ["7428193", "6391042"],
-  followedRoomIds: ["7428193", "5182940", "8840219"],
+  recentRoomIds: ["9402817", "7428193", "5182940"],
+  joinedRoomIds: ["9402817", "7428193", "6391042"],
+  followedRoomIds: ["9402817", "7428193", "5182940", "8840219"],
   audio: {
     videoVolume: 75,
     videoMuted: false,

@@ -130,43 +130,43 @@ export function RoomView() {
   return (
     <div className={`min-h-screen lg:h-screen lg:overflow-hidden flex flex-col text-[#f5f7fb] transition-colors duration-500 ${themeClass}`}>
       {/* Top Room Header Bar */}
-      <header className="sticky top-0 z-40 h-15 sm:h-16 px-3 sm:px-5 bg-[#0d0e12]/78 backdrop-blur-xl border-b border-white/8 flex items-center justify-between gap-2 shrink-0">
+      <header className="sticky top-0 z-40 h-15 sm:h-16 px-3 sm:px-5 bg-[#090a0d]/82 backdrop-blur-xl border-b border-[rgba(212,175,106,0.16)] flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           <button
             type="button"
             onClick={() => router.push("/")}
             aria-label="Back to lobby"
-            className="w-9 h-9 rounded-full bg-[#171921]/90 hover:bg-[#1e212b] border border-[#242733] flex items-center justify-center text-[#cfd6e6] hover:text-white shrink-0 transition-colors"
+            className="w-9 h-9 rounded-full bg-[#111319]/90 hover:bg-[#1a1d26] border border-[rgba(212,175,106,0.2)] flex items-center justify-center text-[#d9d4c9] hover:text-[#e8c98e] shrink-0 transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
 
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 min-w-0">
-              <h1 className="text-sm sm:text-base font-bold text-white truncate">
+              <h1 className="font-editorial text-base sm:text-lg font-medium text-[#f6f3ec] truncate">
                 {room.settings.title}
               </h1>
               {room.settings.hasPassword && (
-                <Lock className="w-3.5 h-3.5 text-[#e5b869] shrink-0" />
+                <Lock className="w-3.5 h-3.5 text-[#d4af6a] shrink-0" />
               )}
             </div>
             <div className="flex items-center gap-2 mt-0.5">
               <button
                 type="button"
                 onClick={handleCopyRoomId}
-                className="inline-flex items-center gap-1 text-[11px] font-mono text-[#9ca3b5] hover:text-[#00c8ff] transition-colors"
+                className="inline-flex items-center gap-1 text-[11px] font-mono text-[#a8a399] hover:text-[#e8c98e] transition-colors"
               >
                 Video ID: {room.id}
                 {copiedId ? (
-                  <Check className="w-3 h-3 text-[#00c8ff]" />
+                  <Check className="w-3 h-3 text-[#2dd4ff]" />
                 ) : (
                   <Copy className="w-2.5 h-2.5" />
                 )}
               </button>
-              <span className="hidden sm:inline-block px-1.5 py-0.5 rounded bg-[#00c8ff]/14 text-[#00c8ff] text-[10px] font-semibold">
+              <span className="hidden sm:inline-block px-1.5 py-0.5 rounded-full bg-[#2dd4ff]/12 text-[#2dd4ff] text-[10px] font-semibold">
                 {room.settings.mode}
               </span>
-              <span className="hidden sm:inline-block px-1.5 py-0.5 rounded bg-[#e5b869]/14 text-[#e5b869] text-[10px] font-semibold">
+              <span className="hidden sm:inline-block px-1.5 py-0.5 rounded-full bg-[#d4af6a]/14 text-[#e8c98e] text-[10px] font-semibold">
                 {room.settings.tag}
               </span>
             </div>

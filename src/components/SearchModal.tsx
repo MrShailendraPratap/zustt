@@ -2,18 +2,18 @@
 
 import React, { useState } from "react";
 import { Search, Hash, User, X, ArrowRight } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useApp } from "@/context/AppContext";
 import { MOCK_USERS } from "@/lib/mock-data";
 import { Avatar } from "@/components/Avatar";
+import type { Room } from "@/types/room";
 
 interface SearchModalProps {
   open: boolean;
   onClose: () => void;
+  onSelectRoom?: (room: Room) => void;
 }
 
-export function SearchModal({ open, onClose }: SearchModalProps) {
-  const router = useRouter();
+export function SearchModal({ open, onClose, onSelectRoom }: SearchModalProps) {
   const { state, ensureRoomExists, showToast } = useApp();
   const [activeTab, setActiveTab] = useState<"room" | "user">("room");
   const [query, setQuery] = useState("");
@@ -42,6 +42,15 @@ export function SearchModal({ open, onClose }: SearchModalProps) {
         )
       : [];
 
+  const pickRoom = (room: Room) => {
+    setQuery("");
+    setError("");
+    onClose();
+    if (onSelectRoom) {
+      onSelectRoom(room);
+    }
+  };
+
   const handleConfirm = (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
@@ -56,30 +65,23 @@ export function SearchModal({ open, onClose }: SearchModalProps) {
         (r) => r.id === trimmed || r.settings.title.toLowerCase() === trimmed.toLowerCase()
       );
       if (exactRoom) {
-        onClose();
-        setQuery("");
-        router.push(`/room/${exactRoom.id}`);
+        pickRoom(exactRoom);
         return;
       }
       if (/^\d{4,10}$/.test(trimmed)) {
         const room = ensureRoomExists(trimmed);
-        showToast(`Joining Room #${room.id}`, "success");
-        onClose();
-        setQuery("");
-        router.push(`/room/${room.id}`);
+        showToast(`Opened preview for Room #${room.id}`, "success");
+        pickRoom(room);
         return;
       }
       if (matchingRooms.length > 0) {
-        onClose();
-        setQuery("");
-        router.push(`/room/${matchingRooms[0].id}`);
+        pickRoom(matchingRooms[0]);
         return;
       }
-      setError("No room found. Enter a numeric Room ID (e.g. 7428193).");
+      setError("No salon found. Try a numeric Video ID like 9402817.");
       return;
     }
 
-    // User ID search
     const foundUser =
       MOCK_USERS.find((u) => u.id === trimmed) ||
       (state.currentUser.id === trimmed ? state.currentUser : null) ||
@@ -87,45 +89,45 @@ export function SearchModal({ open, onClose }: SearchModalProps) {
 
     if (foundUser) {
       setMatchedUser(foundUser);
-      showToast(`Found user ${foundUser.name}`, "success");
+      showToast(`Found member ${foundUser.name}`, "success");
     } else {
       setMatchedUser(null);
-      setError("No user found matching that User ID.");
+      setError("No member found matching that User ID.");
     }
   };
 
   return (
     <div
-      className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/70 backdrop-blur-md"
+      className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Search rooms or users"
-        className="animate-modal w-full max-w-md rounded-2xl bg-[#171921]/95 border border-[#2a2e3d] shadow-[0_24px_80px_rgba(0,0,0,0.65)] overflow-hidden"
+        className="animate-modal w-full max-w-md rounded-[22px] bg-[#111319]/96 border border-[rgba(212,175,106,0.24)] shadow-[0_28px_90px_rgba(0,0,0,0.75)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-5 pt-5 pb-3">
+        <div className="flex items-center justify-between px-6 pt-5 pb-3">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-[#00c8ff]/15 flex items-center justify-center text-[#00c8ff]">
+            <div className="w-8 h-8 rounded-lg bg-[#d4af6a]/14 border border-[rgba(212,175,106,0.3)] flex items-center justify-center text-[#e8c98e]">
               <Search className="w-4 h-4" />
             </div>
-            <h2 className="text-base font-semibold text-white">Search</h2>
+            <h2 className="font-editorial text-lg text-[#f6f3ec]">Search Salon</h2>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close search modal"
-            className="p-1.5 rounded-lg text-[#9ca3b5] hover:text-white hover:bg-white/5 transition-colors"
+            className="w-8 h-8 rounded-full bg-[#1a1d26] hover:bg-[#222633] text-[#a8a399] hover:text-[#f6f3ec] flex items-center justify-center transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Tabs */}
-        <div className="px-5 mb-4">
-          <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#0d0e12] border border-[#242733]">
+        <div className="px-6 mb-4">
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-full bg-[#090a0d] border border-[rgba(212,175,106,0.16)]">
             <button
               type="button"
               onClick={() => {
@@ -133,10 +135,10 @@ export function SearchModal({ open, onClose }: SearchModalProps) {
                 setMatchedUser(null);
                 setError("");
               }}
-              className={`h-9 rounded-lg text-sm font-medium flex items-center justify-center gap-1.5 transition-all ${
+              className={`h-8.5 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
                 activeTab === "room"
-                  ? "bg-[#1e212b] text-[#00c8ff] shadow-sm border border-[#2d3242]"
-                  : "text-[#9ca3b5] hover:text-white border border-transparent"
+                  ? "bg-[#1a1d26] text-[#e8c98e] border border-[rgba(212,175,106,0.32)]"
+                  : "text-[#a8a399] hover:text-[#f6f3ec] border border-transparent"
               }`}
             >
               <Hash className="w-3.5 h-3.5" />
@@ -149,10 +151,10 @@ export function SearchModal({ open, onClose }: SearchModalProps) {
                 setMatchedUser(null);
                 setError("");
               }}
-              className={`h-9 rounded-lg text-sm font-medium flex items-center justify-center gap-1.5 transition-all ${
+              className={`h-8.5 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
                 activeTab === "user"
-                  ? "bg-[#1e212b] text-[#00c8ff] shadow-sm border border-[#2d3242]"
-                  : "text-[#9ca3b5] hover:text-white border border-transparent"
+                  ? "bg-[#1a1d26] text-[#e8c98e] border border-[rgba(212,175,106,0.32)]"
+                  : "text-[#a8a399] hover:text-[#f6f3ec] border border-transparent"
               }`}
             >
               <User className="w-3.5 h-3.5" />
@@ -161,7 +163,7 @@ export function SearchModal({ open, onClose }: SearchModalProps) {
           </div>
         </div>
 
-        <form onSubmit={handleConfirm} className="px-5 pb-5 space-y-4">
+        <form onSubmit={handleConfirm} className="px-6 pb-6 space-y-4">
           <div>
             <input
               type="text"
@@ -174,59 +176,65 @@ export function SearchModal({ open, onClose }: SearchModalProps) {
               }}
               placeholder={
                 activeTab === "room"
-                  ? "Enter 7-digit Room ID (e.g. 7428193)"
+                  ? "Enter 7-digit Room ID (e.g. 9402817)"
                   : "Enter User ID or name (e.g. 1029384)"
               }
-              className="w-full h-11 px-4 rounded-xl bg-[#0d0e12] border border-[#242733] focus:border-[#00c8ff] focus:outline-none text-sm text-white placeholder:text-[#687085] font-mono"
+              className="w-full h-11 px-4 rounded-xl bg-[#090a0d] border border-[rgba(212,175,106,0.2)] focus:border-[#d4af6a] focus:outline-none text-sm text-[#f6f3ec] placeholder:text-[#6f6c66] font-mono"
             />
             {error && <p className="mt-2 text-xs text-rose-400">{error}</p>}
           </div>
 
-          {/* Quick suggestions */}
+          {/* Live Room Matches */}
           {activeTab === "room" && matchingRooms.length > 0 && (
-            <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
-              <p className="text-[11px] uppercase tracking-wider text-[#687085] font-medium">
-                Matching rooms
+            <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
+              <p className="text-[10px] uppercase tracking-[0.14em] text-[#8a867e] font-semibold">
+                Matching Salons
               </p>
               {matchingRooms.slice(0, 4).map((room) => (
                 <button
                   key={room.id}
                   type="button"
-                  onClick={() => {
-                    onClose();
-                    setQuery("");
-                    router.push(`/room/${room.id}`);
-                  }}
-                  className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#0d0e12]/70 hover:bg-[#1e212b] border border-[#242733] text-left transition-colors"
+                  onClick={() => pickRoom(room)}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-[#090a0d]/80 hover:bg-[#1a1d26] border border-[rgba(212,175,106,0.16)] text-left transition-colors"
                 >
                   <div className="min-w-0">
-                    <p className="text-sm text-white truncate">{room.settings.title}</p>
-                    <p className="text-xs text-[#9ca3b5] font-mono">ID: {room.id}</p>
+                    <p className="font-editorial text-sm text-[#f6f3ec] truncate">
+                      {room.settings.title}
+                    </p>
+                    <p className="text-[11px] text-[#a8a399] font-mono">
+                      Video ID: {room.id}
+                    </p>
                   </div>
-                  <ArrowRight className="w-4 h-4 text-[#00c8ff] shrink-0" />
+                  <ArrowRight className="w-4 h-4 text-[#d4af6a] shrink-0" />
                 </button>
               ))}
             </div>
           )}
 
+          {/* Live User Matches */}
           {activeTab === "user" && !matchedUser && matchingUsers.length > 0 && (
-            <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
-              <p className="text-[11px] uppercase tracking-wider text-[#687085] font-medium">
-                Matching users
+            <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
+              <p className="text-[10px] uppercase tracking-[0.14em] text-[#8a867e] font-semibold">
+                Matching Members
               </p>
               {matchingUsers.slice(0, 3).map((u) => (
                 <button
                   key={u.id}
                   type="button"
                   onClick={() => setMatchedUser(u)}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl bg-[#0d0e12]/70 hover:bg-[#1e212b] border border-[#242733] text-left transition-colors"
+                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl bg-[#090a0d]/80 hover:bg-[#1a1d26] border border-[rgba(212,175,106,0.16)] text-left transition-colors"
                 >
-                  <Avatar initials={u.initials} color={u.avatarColor} ringColor={u.avatarRing} size="xs" />
+                  <Avatar
+                    initials={u.initials}
+                    color={u.avatarColor}
+                    ringColor={u.isOnline ? "#2dd4ff" : "#d4af6a"}
+                    size="xs"
+                  />
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm text-white truncate">{u.name}</p>
-                    <p className="text-xs text-[#9ca3b5] font-mono">ID: {u.id}</p>
+                    <p className="text-sm text-[#f6f3ec] truncate">{u.name}</p>
+                    <p className="text-[11px] text-[#a8a399] font-mono">ID: {u.id}</p>
                   </div>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#e5b869]/15 text-[#e5b869] font-semibold">
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#d4af6a]/15 text-[#e8c98e] font-semibold">
                     LV.{u.level}
                   </span>
                 </button>
@@ -235,33 +243,42 @@ export function SearchModal({ open, onClose }: SearchModalProps) {
           )}
 
           {matchedUser && (
-            <div className="rounded-xl bg-[#0d0e12] border border-[#2d3242] p-3.5 flex items-center gap-3">
+            <div className="rounded-xl bg-[#090a0d] border border-[rgba(212,175,106,0.28)] p-3.5 flex items-center gap-3">
               <Avatar
                 initials={matchedUser.initials}
                 color={matchedUser.avatarColor}
-                ringColor={matchedUser.avatarRing}
+                ringColor={matchedUser.isOnline ? "#2dd4ff" : "#d4af6a"}
                 size="md"
               />
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
-                  <p className="text-sm font-semibold text-white truncate">{matchedUser.name}</p>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#e5b869]/15 text-[#e5b869] font-semibold">
+                  <p className="text-sm font-semibold text-[#f6f3ec] truncate">
+                    {matchedUser.name}
+                  </p>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#d4af6a]/15 text-[#e8c98e] font-semibold">
                     LV.{matchedUser.level}
                   </span>
                 </div>
-                <p className="text-xs text-[#9ca3b5] font-mono">User ID: {matchedUser.id}</p>
+                <p className="text-[11px] text-[#a8a399] font-mono">
+                  User ID: {matchedUser.id}
+                </p>
                 {matchedUser.bio && (
-                  <p className="text-xs text-[#687085] mt-0.5 line-clamp-1">{matchedUser.bio}</p>
+                  <p className="text-xs text-[#6f6c66] mt-0.5 line-clamp-1">
+                    {matchedUser.bio}
+                  </p>
                 )}
               </div>
               <span
-                className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full ${
                   matchedUser.isOnline
-                    ? "bg-[#00c8ff]/15 text-[#00c8ff]"
-                    : "bg-white/5 text-[#687085]"
+                    ? "bg-[#2dd4ff]/15 text-[#2dd4ff]"
+                    : "bg-white/5 text-[#8a867e]"
                 }`}
               >
-                {matchedUser.isOnline ? "Online" : "Offline"}
+                {matchedUser.isOnline && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#2dd4ff]" />
+                )}
+                {matchedUser.isOnline ? "Live" : "Offline"}
               </span>
             </div>
           )}
@@ -275,13 +292,13 @@ export function SearchModal({ open, onClose }: SearchModalProps) {
                 setError("");
                 onClose();
               }}
-              className="flex-1 h-10 rounded-xl border border-[#242733] bg-transparent hover:bg-white/5 text-sm font-medium text-[#9ca3b5] hover:text-white transition-colors"
+              className="flex-1 h-10 rounded-full border border-[rgba(212,175,106,0.22)] hover:bg-[#1a1d26] text-sm font-medium text-[#c7c2b8] hover:text-[#f6f3ec] transition-colors"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="flex-1 h-10 rounded-xl bg-[#00c8ff] hover:bg-[#22d3ff] text-[#0d0e12] text-sm font-semibold transition-colors"
+              className="flex-1 h-10 rounded-full bg-gradient-to-b from-[#e8c98e] to-[#cfa65d] hover:from-[#f0d7a6] hover:to-[#d8b26e] text-[#090a0d] text-sm font-semibold transition-all"
             >
               Confirm
             </button>

@@ -17,19 +17,19 @@ export function ToastStack() {
       {toasts.map((toast) => {
         const icon =
           toast.tone === "success" ? (
-            <CheckCircle2 className="w-4 h-4 text-[#00c8ff] shrink-0" />
+            <CheckCircle2 className="w-4 h-4 text-[#2dd4ff] shrink-0" />
           ) : toast.tone === "warning" ? (
-            <AlertTriangle className="w-4 h-4 text-[#e5b869] shrink-0" />
+            <AlertTriangle className="w-4 h-4 text-[#d4af6a] shrink-0" />
           ) : toast.tone === "error" ? (
             <XCircle className="w-4 h-4 text-rose-400 shrink-0" />
           ) : (
-            <Info className="w-4 h-4 text-[#9ca3b5] shrink-0" />
+            <Info className="w-4 h-4 text-[#a8a399] shrink-0" />
           );
 
         return (
           <div
             key={toast.id}
-            className="pointer-events-auto animate-modal flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-[#171921]/92 backdrop-blur-xl border border-[#2d3242] shadow-[0_12px_36px_rgba(0,0,0,0.5)] text-sm text-[#f5f7fb]"
+            className="pointer-events-auto animate-modal flex items-center gap-2.5 px-4 py-2.5 rounded-full bg-[#111319]/95 backdrop-blur-xl border border-[rgba(212,175,106,0.28)] shadow-[0_14px_40px_rgba(0,0,0,0.6)] text-xs sm:text-sm text-[#f6f3ec]"
           >
             {icon}
             <span className="flex-1 leading-snug">{toast.message}</span>

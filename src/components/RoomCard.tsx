@@ -8,104 +8,143 @@ import { Avatar } from "@/components/Avatar";
 interface RoomCardProps {
   room: Room;
   isFollowed: boolean;
-  onJoin: (room: Room) => void;
+  onSelect: (room: Room) => void;
   onToggleFollow: (roomId: string) => void;
 }
 
 export function RoomCard({
   room,
   isFollowed,
-  onJoin,
+  onSelect,
   onToggleFollow,
 }: RoomCardProps) {
-  const occupiedCount = room.seats.filter((s) => s.status === "occupied").length;
+  const occupiedSeats = room.seats.filter((s) => s.status === "occupied" && s.user);
+  const stackUsers = occupiedSeats.slice(0, 4);
+  const extraCount = Math.max(0, occupiedSeats.length - 4);
 
   return (
     <article
-      onClick={() => onJoin(room)}
+      onClick={() => onSelect(room)}
       role="button"
       tabIndex={0}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          onJoin(room);
+          onSelect(room);
         }
       }}
-      className="group relative flex flex-col rounded-2xl bg-[#171921] border border-[#242733] hover:border-[#374056] overflow-hidden cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_14px_34px_rgba(0,0,0,0.45)] focus:outline-none focus:ring-2 focus:ring-[#00c8ff]"
+      className="group relative flex flex-col rounded-[18px] bg-[#111319] hover:bg-[#1a1d26] border border-[rgba(212,175,106,0.16)] hover:border-[rgba(212,175,106,0.4)] overflow-hidden cursor-pointer transition-all duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_44px_rgba(0,0,0,0.52)] focus:outline-none focus:ring-2 focus:ring-[#d4af6a]/60"
     >
-      {/* Thumbnail */}
-      <div className="relative aspect-[16/10] w-full overflow-hidden bg-[#0d0e12]">
+      {/* Subtle Cinema Thumbnail Header */}
+      <div className="relative aspect-[16/9] w-full overflow-hidden bg-[#090a0d]">
         <img
           src={room.thumbnail}
           alt={room.settings.title}
-          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+          className="w-full h-full object-cover opacity-85 transition-transform duration-700 ease-out group-hover:scale-105 group-hover:opacity-95"
         />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#171921] via-black/20 to-black/30" />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#111319] via-[#090a0d]/25 to-[#090a0d]/35 group-hover:from-[#1a1d26] transition-colors duration-300" />
 
-        {/* Top row badges */}
-        <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2">
+        {/* Top Badges */}
+        <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/60 backdrop-blur-md border border-white/10 text-[11px] font-semibold text-white">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#00c8ff] animate-pulse" />
-              {room.settings.mode}
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#090a0d]/75 backdrop-blur-md border border-[#2dd4ff]/28 text-[10px] font-semibold tracking-[0.06em] uppercase text-[#2dd4ff]">
+              <span className="inline-flex items-end gap-[2px] h-2.5" aria-hidden="true">
+                <span className="eq-bar !h-2" />
+                <span className="eq-bar !h-2.5" />
+                <span className="eq-bar !h-1.5" />
+              </span>
+              Live
             </span>
             {room.settings.hasPassword && (
               <span
                 title="PIN protected"
-                className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-black/65 backdrop-blur-md border border-[#e5b869]/40 text-[#e5b869]"
+                className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#090a0d]/75 backdrop-blur-md border border-[rgba(212,175,106,0.45)] text-[#e8c98e]"
               >
                 <Lock className="w-3 h-3" />
               </span>
             )}
           </div>
 
-          <button
-            type="button"
-            aria-label={isFollowed ? "Unfollow room" : "Follow room"}
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleFollow(room.id);
-            }}
-            className={`w-7 h-7 rounded-full flex items-center justify-center backdrop-blur-md border transition-colors ${
-              isFollowed
-                ? "bg-[#e5b869]/20 border-[#e5b869]/50 text-[#e5b869]"
-                : "bg-black/50 border-white/10 text-white/75 hover:text-white"
-            }`}
-          >
-            <Heart className={`w-3.5 h-3.5 ${isFollowed ? "fill-[#e5b869]" : ""}`} />
-          </button>
+          <div className="flex items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#090a0d]/75 backdrop-blur-md border border-white/10 text-[11px] font-medium text-[#f6f3ec] tabular-nums">
+              <Users className="w-3 h-3 text-[#2dd4ff]" />
+              {room.viewerCount}
+            </span>
+            <button
+              type="button"
+              aria-label={isFollowed ? "Unfollow room" : "Follow room"}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleFollow(room.id);
+              }}
+              className={`w-7 h-7 rounded-full flex items-center justify-center backdrop-blur-md border transition-colors ${
+                isFollowed
+                  ? "bg-[#d4af6a]/20 border-[rgba(212,175,106,0.55)] text-[#e8c98e]"
+                  : "bg-[#090a0d]/65 border-white/10 text-[#a8a399] hover:text-[#f6f3ec]"
+              }`}
+            >
+              <Heart className={`w-3.5 h-3.5 ${isFollowed ? "fill-[#e8c98e]" : ""}`} />
+            </button>
+          </div>
         </div>
 
-        {/* Bottom overlay: tag + live viewers */}
-        <div className="absolute bottom-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2">
-          <span className="px-2 py-0.5 rounded-md bg-[#171921]/85 border border-[#2d3242] text-[11px] font-medium text-[#e5b869]">
+        {/* Bottom Overlay: Category Tag + Mode */}
+        <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2">
+          <span className="px-2.5 py-0.5 rounded-full bg-[#090a0d]/80 backdrop-blur-md border border-[rgba(212,175,106,0.28)] text-[10px] font-semibold tracking-[0.06em] uppercase text-[#e8c98e]">
             {room.settings.tag}
           </span>
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-black/60 backdrop-blur-md text-[11px] font-medium text-white tabular-nums">
-            <Users className="w-3 h-3 text-[#00c8ff]" />
-            {room.viewerCount}
+          <span className="text-[10px] font-medium tracking-wider uppercase text-[#c7c2b8]/90">
+            {room.settings.mode}
           </span>
         </div>
       </div>
 
-      {/* Info footer */}
-      <div className="p-3.5 flex flex-col gap-2.5 flex-1">
-        <h3 className="text-sm font-semibold text-[#f5f7fb] leading-snug line-clamp-2 group-hover:text-white transition-colors">
-          {room.settings.title}
-        </h3>
+      {/* Editorial Body */}
+      <div className="p-4 sm:p-5 flex flex-col gap-3 flex-1">
+        <div className="space-y-1.5">
+          <p className="text-[10px] font-mono tracking-[0.08em] uppercase text-[#8a867e]">
+            Video ID · <span className="text-[#d4af6a]">{room.id}</span>
+          </p>
+          <h3 className="font-editorial text-lg leading-snug text-[#f6f3ec] group-hover:text-[#e8c98e] transition-colors line-clamp-2">
+            {room.settings.title}
+          </h3>
+        </div>
 
-        <div className="mt-auto flex items-center justify-between gap-2 pt-1">
-          <div className="flex items-center gap-2 min-w-0">
-            <Avatar
-              initials={room.hostInitials}
-              color={room.hostColor}
-              ringColor="#e5b869"
-              size="xs"
-            />
-            <span className="text-xs text-[#9ca3b5] truncate">{room.hostName}</span>
+        <div className="gold-hairline opacity-60 mt-auto" />
+
+        {/* Mini Avatar Stack + Host Name */}
+        <div className="flex items-center justify-between gap-3 pt-0.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex items-center -space-x-2 shrink-0">
+              {stackUsers.length > 0 ? (
+                stackUsers.map((seat) => (
+                  <Avatar
+                    key={seat.index}
+                    initials={seat.user!.initials}
+                    color={seat.user!.avatarColor}
+                    ringColor={seat.isSpeaking && !seat.isMuted ? "#2dd4ff" : "#d4af6a"}
+                    size="xs"
+                  />
+                ))
+              ) : (
+                <Avatar
+                  initials={room.hostInitials}
+                  color={room.hostColor}
+                  ringColor="#d4af6a"
+                  size="xs"
+                />
+              )}
+              {extraCount > 0 && (
+                <span className="w-7 h-7 rounded-full bg-[#1a1d26] border border-[rgba(212,175,106,0.35)] flex items-center justify-center text-[9px] font-semibold text-[#e8c98e]">
+                  +{extraCount}
+                </span>
+              )}
+            </div>
+            <span className="text-xs text-[#a8a399] truncate">{room.hostName}</span>
           </div>
-          <span className="text-[11px] font-mono text-[#687085] shrink-0">
-            {occupiedCount}/12 seats
+
+          <span className="text-[11px] font-mono text-[#8a867e] shrink-0 tabular-nums">
+            {occupiedSeats.length}/12
           </span>
         </div>
       </div>

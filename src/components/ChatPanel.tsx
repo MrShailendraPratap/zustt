@@ -156,7 +156,7 @@ export function ChatPanel({
               <div className="space-y-1">
                 <p className="font-semibold text-[#00c8ff]">Community Guidelines</p>
                 <p className="text-[#9ca3b5]">
-                  Welcome to Zustt! Be respectful, keep voice chats friendly, and avoid
+                  Welcome to VelvetSalon! Be respectful, keep voice chats friendly, and avoid
                   sharing sensitive personal info. Violations may be reported via the room menu.
                 </p>
               </div>

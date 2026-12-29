@@ -5,14 +5,14 @@ import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Zustt — Video & Voice Watch Party",
+  title: "VelvetSalon — Private Video & Voice Watch-Party",
   description:
-    "Watch synced YouTube videos, take a seat on the 12-seat voice stage, and chat live with friends.",
+    "An intimate obsidian velvet lounge for synced YouTube screenings, 12-seat voice salons, and live conversation.",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "Zustt",
+    title: "VelvetSalon",
   },
   icons: {
     icon: [
@@ -24,7 +24,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#0d0e12",
+  themeColor: "#090a0d",
   width: "device-width",
   initialScale: 1,
   maximumScale: 1,
@@ -38,7 +38,16 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className="dark h-full antialiased">
-      <body className="min-h-full bg-[#0d0e12] text-[#f5f7fb] font-sans selection:bg-[#00c8ff]/30 selection:text-white">
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        {/* eslint-disable-next-line @next/next/no-page-custom-font */}
+        <link
+          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,400;1,500;1,600&display=swap"
+          rel="stylesheet"
+        />
+      </head>
+      <body className="min-h-full bg-[#090a0d] text-[#f6f3ec] font-sans selection:bg-[#d4af6a]/30 selection:text-[#f6f3ec]">
         <AppProvider>
           <ServiceWorkerRegister />
           {children}

@@ -65,7 +65,7 @@ export function ShareSheet({
 
   const handleSharePlatform = async (platform: string) => {
     const url = getRoomUrl();
-    const text = `Join my watch party "${roomTitle}" (Video ID: ${roomId}) on Zustt!`;
+    const text = `Join my watch party "${roomTitle}" (Video ID: ${roomId}) on VelvetSalon!`;
     if (platform === "WhatsApp") {
       window.open(`https://wa.me/?text=${encodeURIComponent(`${text} ${url}`)}`, "_blank", "noopener,noreferrer");
       return;

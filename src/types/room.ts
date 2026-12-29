@@ -89,6 +89,8 @@ export interface Room {
   viewerCount: number;
   createdAt: number;
   isPopular?: boolean;
+  isFeatured?: boolean;
+  description?: string;
   isFollowed?: boolean;
   isJoined?: boolean;
   lastVisitedAt?: number;

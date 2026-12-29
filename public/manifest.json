@@ -1,13 +1,13 @@
 {
-  "name": "Zustt — Video & Voice Watch Party",
-  "short_name": "Zustt",
-  "description": "Synced YouTube video watch party with 12-seat voice stage and live chat.",
+  "name": "VelvetSalon — Video & Voice Watch Party",
+  "short_name": "VelvetSalon",
+  "description": "Synced YouTube screenings with 12-seat voice salons and live editorial chat.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#0d0e12",
-  "theme_color": "#0d0e12",
+  "background_color": "#090a0d",
+  "theme_color": "#090a0d",
   "categories": ["entertainment", "social", "music"],
   "icons": [
     {
