@@ -13,7 +13,6 @@ import {
   Compass,
   User,
   Play,
-  Menu,
 } from "lucide-react";
 import { useApp } from "@/context/AppContext";
 import type { CategoryFilter, Room, RoomMode } from "@/types/room";
@@ -70,7 +69,6 @@ export function LobbyView() {
   const [searchQuery, setSearchQuery] = useState("");
   const [welcomeVisible, setWelcomeVisible] = useState(true);
   const [starterClaimed, setStarterClaimed] = useState(false);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [modal, setModal] = useState<AppModalState | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [createInitialMode, setCreateInitialMode] = useState<RoomMode>("Video");
@@ -224,7 +222,6 @@ export function LobbyView() {
 
   const switchTab = (tab: ShellTab) => {
     setActiveTab(tab);
-    setMobileMenuOpen(false);
     if (typeof window !== "undefined") {
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
@@ -237,20 +234,8 @@ export function LobbyView() {
 
   return (
     <div className="min-h-screen max-w-[1600px] mx-auto flex relative">
-      {/* Mobile Sidebar Backdrop */}
-      {mobileMenuOpen && (
-        <div
-          onClick={() => setMobileMenuOpen(false)}
-          className="fixed inset-0 bg-slate-950/50 backdrop-blur-sm z-40 lg:hidden"
-        />
-      )}
-
-      {/* 1. LEFT FIXED SIDEBAR (Desktop persistent ~240px, Mobile drawer) */}
-      <aside
-        className={`fixed lg:sticky top-0 left-0 z-50 h-screen w-[240px] shrink-0 bg-white/92 dark:bg-[#0B132B]/95 backdrop-blur-xl border-r border-slate-200/70 dark:border-white/10 flex flex-col justify-between p-4 transition-transform duration-300 ${
-          mobileMenuOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
-        }`}
-      >
+      {/* 1. LEFT FIXED SIDEBAR (Desktop persistent ~240px) */}
+      <aside className="hidden lg:flex sticky top-0 left-0 z-30 h-screen w-[240px] shrink-0 bg-white/92 dark:bg-[#0B132B]/95 backdrop-blur-xl border-r border-slate-200/70 dark:border-white/10 flex-col justify-between p-4">
         <div className="space-y-6">
           {/* Brand Header (Custom Uploaded Zustt Logo) */}
           <button
@@ -363,73 +348,134 @@ export function LobbyView() {
 
       {/* 2. CENTER MAIN AREA (Fluid) */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Sticky Top Header Bar (No Logo) */}
-        <header className="sticky top-0 z-30 h-[68px] lg:h-[72px] backdrop-blur-xl bg-white/82 dark:bg-[#0B132B]/82 border-b border-slate-200/70 dark:border-white/10 px-3.5 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
-          {/* Left: Mobile Menu + Search Input (Desktop) / Avatar + Coin Pill (Mobile) */}
-          <div className="flex items-center gap-2.5 flex-1 min-w-0 max-w-xl">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="Open menu"
-              className="lg:hidden p-2 rounded-xl bg-slate-100 dark:bg-white/10 text-slate-700 dark:text-slate-200 shrink-0"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
+        {/* Mobile Header Bar (< lg) — Clean avatar, coin pill, Season, Events, Theme toggle */}
+        <header className="lg:hidden sticky top-0 z-30 backdrop-blur-md bg-white/88 dark:bg-[#0B132B]/88 border-b border-slate-200/60 dark:border-white/10 px-3 py-2.5">
+          <div className="flex items-center justify-between gap-2 max-w-md mx-auto">
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => switchTab("me")}
+                aria-label="Open profile"
+                className="relative shrink-0"
+              >
+                <img
+                  src="/images/avatar-ranking.jpg"
+                  alt={state.currentUser.name}
+                  className="w-10 h-10 rounded-full object-cover ring-2 ring-cyan-400 shadow-sm bg-white"
+                />
+                <span className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-emerald-400 border-2 border-white dark:border-[#0B132B]" />
+              </button>
 
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!searchQuery.trim()) {
-                  setSearchOpen(true);
-                } else {
-                  setActiveTab("study");
+              <button
+                type="button"
+                onClick={openCoinModal}
+                title="Manage & claim Zustt Coins"
+                className="flex items-center gap-1.5 bg-gradient-to-r from-amber-50 to-orange-50 dark:from-amber-500/20 dark:to-orange-500/20 border border-amber-200 dark:border-amber-400/30 rounded-full px-2.5 py-1 shadow-sm active:scale-95 transition"
+              >
+                <span className="w-5 h-5 rounded-full bg-gradient-to-br from-amber-300 to-orange-500 flex items-center justify-center text-[11px] font-black text-white shadow-inner">
+                  🪙
+                </span>
+                <span className="font-display font-bold text-sm text-amber-900 dark:text-amber-200 tabular-nums">
+                  {hydrated ? state.coins : 65}
+                </span>
+                <span className="w-4 h-4 rounded-full bg-orange-500 text-white text-xs font-black flex items-center justify-center leading-none">
+                  +
+                </span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  openInfoModal(
+                    "Season Pass",
+                    "Complete daily study streaks to unlock exclusive avatars and badge frames!",
+                    "🏆"
+                  )
                 }
-              }}
-              className="relative flex-1 min-w-0"
-            >
-              <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search study rooms, friends, tasks..."
-                className="w-full pl-10 pr-4 py-2 sm:py-2.5 rounded-2xl bg-slate-100/90 dark:bg-white/5 border border-transparent focus:border-cyan-400 focus:bg-white dark:focus:bg-[#0E1730] outline-none text-sm transition text-slate-800 dark:text-slate-100 placeholder:text-slate-400"
-              />
-            </form>
-          </div>
+                className="flex flex-col items-center px-2 py-1 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 transition"
+              >
+                <span className="text-lg leading-none">🎄</span>
+                <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-300 mt-0.5">
+                  Season
+                </span>
+              </button>
 
-          {/* Right: Coin Pill + User Profile Pill + Mobile Theme Toggle */}
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  openInfoModal(
+                    "Live Events",
+                    "Join weekend Quiz & Focus Marathons to win extra rewards!",
+                    "⭐"
+                  )
+                }
+                className="flex flex-col items-center px-2 py-1 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 transition"
+              >
+                <span className="text-lg leading-none">⭐</span>
+                <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-300 mt-0.5">
+                  Events
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleColorTheme}
+                aria-label="Toggle Light/Dark Theme"
+                className="w-9 h-9 rounded-full bg-slate-100 dark:bg-white/10 border border-slate-200 dark:border-white/10 flex items-center justify-center text-lg active:scale-95 transition"
+              >
+                <span>{isDark ? "☀️" : "🌙"}</span>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        {/* Desktop Sticky Top Header Bar (lg+) — Search, Coin Pill, Profile Pill */}
+        <header className="hidden lg:flex sticky top-0 z-30 h-[72px] backdrop-blur-xl bg-white/82 dark:bg-[#0B132B]/82 border-b border-slate-200/70 dark:border-white/10 px-6 lg:px-8 items-center justify-between gap-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!searchQuery.trim()) {
+                setSearchOpen(true);
+              } else {
+                setActiveTab("study");
+              }
+            }}
+            className="relative flex-1 max-w-xl"
+          >
+            <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search study rooms, friends, tasks..."
+              className="w-full pl-10 pr-4 py-2.5 rounded-2xl bg-slate-100/90 dark:bg-white/5 border border-transparent focus:border-cyan-400 focus:bg-white dark:focus:bg-[#0E1730] outline-none text-sm transition text-slate-800 dark:text-slate-100 placeholder:text-slate-400"
+            />
+          </form>
+
+          <div className="flex items-center gap-3 shrink-0">
             <button
               type="button"
               onClick={openCoinModal}
               title="Manage & claim Zustt Coins"
-              className="flex items-center gap-1.5 sm:gap-2 bg-gradient-to-r from-amber-50 to-orange-50 dark:from-amber-500/15 dark:to-orange-500/15 border border-amber-200/90 dark:border-amber-400/30 rounded-full pl-2 pr-2.5 py-1.5 shadow-sm hover:scale-105 active:scale-95 transition"
+              className="flex items-center gap-2 bg-gradient-to-r from-amber-50 to-orange-50 dark:from-amber-500/15 dark:to-orange-500/15 border border-amber-200/90 dark:border-amber-400/30 rounded-full pl-2 pr-2.5 py-1.5 shadow-sm hover:scale-105 active:scale-95 transition"
             >
-              <span className="w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-gradient-to-br from-amber-300 to-orange-500 flex items-center justify-center text-[11px] sm:text-xs shadow-inner">
+              <span className="w-6 h-6 rounded-full bg-gradient-to-br from-amber-300 to-orange-500 flex items-center justify-center text-xs shadow-inner">
                 🪙
               </span>
-              <span className="font-display font-bold text-xs sm:text-sm text-amber-900 dark:text-amber-200 tabular-nums">
+              <span className="font-display font-bold text-sm text-amber-900 dark:text-amber-200 tabular-nums">
                 {hydrated ? state.coins : 65}
               </span>
-              <span className="w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-orange-500 text-white text-xs font-black flex items-center justify-center leading-none">
+              <span className="w-5 h-5 rounded-full bg-orange-500 text-white text-xs font-black flex items-center justify-center leading-none">
                 +
               </span>
             </button>
 
             <button
               type="button"
-              onClick={toggleColorTheme}
-              aria-label="Toggle Light/Dark Theme"
-              className="lg:hidden w-9 h-9 rounded-full bg-slate-100 dark:bg-white/10 border border-slate-200 dark:border-white/10 flex items-center justify-center text-base"
-            >
-              <span>{isDark ? "☀️" : "🌙"}</span>
-            </button>
-
-            <button
-              type="button"
               onClick={() => switchTab("me")}
-              className="flex items-center gap-2.5 pl-1 pr-1 sm:pr-3.5 py-1 rounded-full bg-white dark:bg-white/5 border border-slate-200/80 dark:border-white/10 shadow-sm hover:border-sky-300 dark:hover:border-cyan-400/40 transition"
+              className="flex items-center gap-2.5 pl-1.5 pr-3.5 py-1 rounded-full bg-white dark:bg-white/5 border border-slate-200/80 dark:border-white/10 shadow-sm hover:border-sky-300 dark:hover:border-cyan-400/40 transition"
             >
               <Avatar
                 initials={state.currentUser.initials}
@@ -438,7 +484,7 @@ export function LobbyView() {
                 size="xs"
                 className="!w-8 !h-8 !text-xs"
               />
-              <span className="hidden sm:inline text-sm font-semibold text-slate-700 dark:text-slate-200 max-w-[120px] truncate">
+              <span className="text-sm font-semibold text-slate-700 dark:text-slate-200 max-w-[120px] truncate">
                 {state.currentUser.name}
               </span>
             </button>
@@ -446,13 +492,13 @@ export function LobbyView() {
         </header>
 
         {/* Main Content Panel */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-28 lg:pb-10 space-y-6">
+        <main className="flex-1 w-full max-w-md lg:max-w-none mx-auto px-4 pt-5 pb-32 lg:p-8 lg:pb-10 space-y-6">
           {/* TAB: ZUSTT (Main Dashboard) */}
           {activeTab === "zustt" && (
             <section className="space-y-6">
-              {/* Dismissible Welcome Popup Banner */}
+              {/* Dismissible Welcome Popup Banner — Desktop Top (lg+) */}
               {welcomeVisible && (
-                <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-cyan-400 via-sky-500 to-blue-600 text-white p-4 sm:p-5 shadow-[0_12px_32px_-4px_rgba(56,189,248,0.35)] flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-white/30">
+                <div className="hidden lg:flex relative overflow-hidden rounded-3xl bg-gradient-to-r from-cyan-400 via-sky-500 to-blue-600 text-white p-5 shadow-[0_12px_32px_-4px_rgba(56,189,248,0.35)] items-center justify-between gap-4 border border-white/30">
                   <button
                     type="button"
                     onClick={openWelcomeModal}
@@ -495,8 +541,138 @@ export function LobbyView() {
                 </div>
               )}
 
-              {/* Top Row: 3 Quick-Action Cards (Ranking, Tasks, Friends) */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              {/* MOBILE (< lg): Exact 3 Circular Quick-Action Buttons matching reference image */}
+              <div className="lg:hidden grid grid-cols-3 gap-3 text-center pt-3">
+                {/* Ranking */}
+                <button
+                  type="button"
+                  onClick={() =>
+                    openInfoModal(
+                      "Global Ranking",
+                      "Top Focus Leaders this week:\n\n1. Aarav — 28h 40m\n2. Priya — 24h 15m\n3. Kabir — 21h 50m\n4. Ananya — 19h 10m",
+                      "👑",
+                      "linear-gradient(135deg,#8b5cf6,#ec4899)"
+                    )
+                  }
+                  className="flex flex-col items-center group focus:outline-none"
+                >
+                  <div className="relative w-[78px] h-[78px] rounded-full p-[3.5px] bg-gradient-to-tr from-[#f6b192] via-[#b886f8] to-[#38bdf8] shadow-[0_8px_20px_-4px_rgba(15,23,42,0.16)] group-active:scale-95 transition">
+                    <span
+                      aria-hidden="true"
+                      className="absolute -top-3 left-1/2 -translate-x-1/2 text-[22px] leading-none drop-shadow z-10"
+                    >
+                      👑
+                    </span>
+                    <img
+                      src="/images/avatar-ranking.jpg"
+                      alt="Ranking"
+                      className="w-full h-full rounded-full object-cover bg-[#ffd6e0]"
+                    />
+                  </div>
+                  <span className="text-[13px] font-bold text-slate-700 dark:text-slate-200 mt-2.5">
+                    Ranking
+                  </span>
+                </button>
+
+                {/* Tasks */}
+                <button
+                  type="button"
+                  onClick={() =>
+                    openInfoModal(
+                      "Daily Tasks",
+                      "Complete tasks to earn bonus Zustt coins:\n\n• Finish 1 Study Session (+100 coins)\n• Join a Video Room (+50 coins)\n• Send a HI~ greeting (+30 coins)",
+                      "📋",
+                      "linear-gradient(135deg,#0ea5e9,#2563eb)"
+                    )
+                  }
+                  className="flex flex-col items-center group focus:outline-none"
+                >
+                  <div className="relative w-[78px] h-[78px] rounded-full p-[3.5px] bg-gradient-to-tr from-[#38bdf8] via-[#4e8df7] to-[#6366f1] shadow-[0_8px_20px_-4px_rgba(15,23,42,0.16)] group-active:scale-95 transition">
+                    <span className="absolute top-0 right-0.5 w-4 h-4 rounded-full bg-rose-500 border-2 border-white dark:border-[#0B132B] z-10" />
+                    <div className="w-full h-full rounded-full bg-white dark:bg-slate-800 flex items-center justify-center text-[36px] leading-none">
+                      📋
+                    </div>
+                  </div>
+                  <span className="text-[13px] font-bold text-slate-700 dark:text-slate-200 mt-2.5">
+                    Tasks
+                  </span>
+                </button>
+
+                {/* Friends */}
+                <button
+                  type="button"
+                  onClick={() =>
+                    openInfoModal(
+                      "Friends Online",
+                      "Active Study Buddies:\n\n• Ananya — In Study Room\n• Rohan — In Video Room\n• Sneha — Online now",
+                      "👥",
+                      "linear-gradient(135deg,#10b981,#06b6d4)"
+                    )
+                  }
+                  className="flex flex-col items-center group focus:outline-none"
+                >
+                  <div className="relative w-[78px] h-[78px] rounded-full p-[3.5px] bg-gradient-to-tr from-[#2dd4bf] to-[#06b6d4] shadow-[0_8px_20px_-4px_rgba(15,23,42,0.16)] group-active:scale-95 transition">
+                    <img
+                      src="/images/avatar-friends.jpg"
+                      alt="Friends"
+                      className="w-full h-full rounded-full object-cover bg-[#d8dcfa]"
+                    />
+                  </div>
+                  <span className="text-[13px] font-bold text-slate-700 dark:text-slate-200 mt-2.5">
+                    Friends
+                  </span>
+                </button>
+              </div>
+
+              {/* MOBILE (< lg): Exact Study Row + Video Room Banner matching reference image */}
+              <div className="lg:hidden space-y-4 pt-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-display text-[26px] font-bold tracking-tight text-slate-900 dark:text-white leading-none">
+                    Study
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => switchTab("study")}
+                    className="inline-flex items-center gap-1.5 bg-white dark:bg-white/10 border border-slate-200/90 dark:border-white/15 rounded-full px-4 py-2 text-[13px] font-semibold text-slate-700 dark:text-slate-100 shadow-sm active:scale-95 transition"
+                  >
+                    <span>📚</span>
+                    <span>Study Room</span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    featuredVideoRoom
+                      ? openRoomModal(featuredVideoRoom, 4)
+                      : handleOpenCreate("Video")
+                  }
+                  className="banner-shine relative w-full text-left overflow-hidden rounded-[26px] px-6 py-5 shadow-[0_12px_28px_-6px_rgba(88,68,236,0.34)] border-[2.5px] border-[#ebd5a7] dark:border-white/15 active:scale-[0.99] transition"
+                  style={{
+                    background:
+                      "linear-gradient(125deg, #544cf0 0%, #8a43ea 52%, #d946b8 100%)",
+                  }}
+                >
+                  <span className="inline-block bg-[#fcd34d] text-amber-950 font-display font-bold text-[10px] uppercase tracking-wider px-3 py-1 rounded-full mb-3 shadow-sm">
+                    LIVE
+                  </span>
+                  <h3 className="font-display text-[26px] font-bold text-white leading-tight drop-shadow-sm">
+                    Video Room
+                  </h3>
+                  <p className="text-[13px] text-white/95 font-medium max-w-[66%] leading-snug mt-1.5">
+                    Study together, share screen &amp; chat live with friends.
+                  </p>
+                  <div
+                    aria-hidden="true"
+                    className="absolute right-4 bottom-3 text-[58px] leading-none drop-shadow-xl animate-float select-none"
+                  >
+                    📺
+                  </div>
+                </button>
+              </div>
+
+              {/* DESKTOP (lg+): Top Row 3 Quick-Action Cards (Ranking, Tasks, Friends) */}
+              <div className="hidden lg:grid grid-cols-3 gap-4">
                 <button
                   type="button"
                   onClick={() =>
@@ -574,13 +750,13 @@ export function LobbyView() {
                 </button>
               </div>
 
-              {/* Section Header: Study + Study Room Button */}
-              <div className="flex items-center justify-between gap-4 pt-2 flex-wrap">
+              {/* DESKTOP (lg+): Section Header Study + Study Room Button */}
+              <div className="hidden lg:flex items-center justify-between gap-4 pt-2 flex-wrap">
                 <div>
-                  <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+                  <h2 className="font-display text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
                     Study
                   </h2>
-                  <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                  <p className="text-sm text-slate-500 dark:text-slate-400">
                     Collaborate, focus, and learn together in real time
                   </p>
                 </div>
@@ -594,9 +770,9 @@ export function LobbyView() {
                 </button>
               </div>
 
-              {/* Featured Banner: Video Room */}
+              {/* DESKTOP (lg+): Featured Banner Video Room */}
               <div
-                className="banner-shine relative overflow-hidden rounded-[2rem] p-6 sm:p-8 lg:p-10 shadow-[0_10px_25px_-5px_rgba(15,23,42,0.16)] border border-white/25 flex flex-col md:flex-row md:items-center justify-between gap-6"
+                className="hidden lg:flex banner-shine relative overflow-hidden rounded-[2rem] p-8 lg:p-10 shadow-[0_10px_25px_-5px_rgba(15,23,42,0.16)] border border-white/25 items-center justify-between gap-6"
                 style={{
                   background:
                     "linear-gradient(135deg, #4f46e5 0%, #7c3aed 50%, #ec4899 100%)",
