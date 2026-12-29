@@ -98,7 +98,7 @@ export function RoomPreviewDrawer({
         </div>
 
         {/* Scrollable Preview Content */}
-        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+        <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
           {/* Mini YouTube Preview Placeholder */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
