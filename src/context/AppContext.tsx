@@ -30,7 +30,7 @@ import {
 } from "@/lib/mock-data";
 import { realtimeAdapter, type RealtimeEvent } from "@/lib/realtime";
 
-const STORAGE_KEY = "zustt_state_v3";
+const STORAGE_KEY = "zustt_state_v4";
 
 type Action =
   | { type: "HYDRATE"; payload: PersistedState }

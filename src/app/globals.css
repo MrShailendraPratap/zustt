@@ -32,8 +32,10 @@
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-fredoka), "Nunito", ui-rounded, system-ui, sans-serif;
   --font-mono: var(--font-mono-stack), ui-monospace, SFMono-Regular, monospace;
-  --shadow-card: 0 8px 20px -4px rgba(15, 23, 42, 0.14);
+  --shadow-soft: 0 8px 30px -6px rgba(15, 23, 42, 0.08);
+  --shadow-card: 0 10px 25px -5px rgba(15, 23, 42, 0.1);
   --shadow-float: 0 12px 28px -6px rgba(11, 25, 66, 0.25);
+  --shadow-glow: 0 12px 32px -4px rgba(56, 189, 248, 0.35);
 }
 
 html,

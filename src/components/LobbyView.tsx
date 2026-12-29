@@ -2,7 +2,19 @@
 
 import React, { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Search, Plus, X, Lock, Users } from "lucide-react";
+import {
+  Search,
+  Plus,
+  X,
+  Lock,
+  Users,
+  BookOpen,
+  MessageSquare,
+  Compass,
+  User,
+  Play,
+  Menu,
+} from "lucide-react";
 import { useApp } from "@/context/AppContext";
 import type { CategoryFilter, Room, RoomMode } from "@/types/room";
 import { Avatar } from "@/components/Avatar";
@@ -10,27 +22,28 @@ import { CreateRoomModal } from "@/components/CreateRoomModal";
 import { SearchModal } from "@/components/SearchModal";
 import { PinPromptModal } from "@/components/PinPromptModal";
 
-type ShellTab = "home" | "study" | "chats" | "me";
+type ShellTab = "zustt" | "study" | "chats" | "discover" | "me";
 
 interface AppModalState {
   title: string;
   desc: string;
   gradient: string;
   emoji: string;
-  badge: string;
-  room?: Room;
+  badge?: string;
+  primaryLabel: string;
+  onPrimary: () => void;
 }
 
 const STUDY_GRADIENTS = [
   "linear-gradient(135deg, #0ea5e9 0%, #2563eb 100%)",
   "linear-gradient(135deg, #ec4899 0%, #f97316 100%)",
+  "linear-gradient(135deg, #10b981 0%, #0d9488 100%)",
+  "linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)",
   "linear-gradient(135deg, #4f46e5 0%, #7c3aed 55%, #ec4899 100%)",
-  "linear-gradient(135deg, #10b981 0%, #06b6d4 100%)",
-  "linear-gradient(135deg, #8b5cf6 0%, #3b82f6 100%)",
   "linear-gradient(135deg, #f59e0b 0%, #ef4444 100%)",
 ];
 
-const STUDY_EMOJIS = ["⏳", "📝", "📺", "🎧", "🎮", "💬"];
+const STUDY_EMOJIS = ["⏳", "📝", "💻", "🎧", "📺", "💬"];
 
 const CATEGORY_PILLS: CategoryFilter[] = [
   "All",
@@ -52,9 +65,12 @@ export function LobbyView() {
     showToast,
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<ShellTab>("home");
+  const [activeTab, setActiveTab] = useState<ShellTab>("zustt");
   const [category, setCategory] = useState<CategoryFilter>("All");
-  const [toastVisible, setToastVisible] = useState(true);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [welcomeVisible, setWelcomeVisible] = useState(true);
+  const [starterClaimed, setStarterClaimed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [modal, setModal] = useState<AppModalState | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [createInitialMode, setCreateInitialMode] = useState<RoomMode>("Video");
@@ -64,14 +80,28 @@ export function LobbyView() {
   const isDark = state.colorTheme === "dark";
 
   const filteredRooms = useMemo(() => {
-    if (category === "All") return state.rooms;
-    if (category === "Video") {
-      return state.rooms.filter(
-        (r) => r.settings.mode === "Video" || r.queue.length > 0
+    let base = state.rooms;
+    if (category !== "All") {
+      if (category === "Video") {
+        base = base.filter(
+          (r) => r.settings.mode === "Video" || r.queue.length > 0
+        );
+      } else {
+        base = base.filter((r) => r.settings.tag === category);
+      }
+    }
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      base = base.filter(
+        (r) =>
+          r.settings.title.toLowerCase().includes(q) ||
+          r.hostName.toLowerCase().includes(q) ||
+          r.id.includes(q) ||
+          r.settings.tag.toLowerCase().includes(q)
       );
     }
-    return state.rooms.filter((r) => r.settings.tag === category);
-  }, [state.rooms, category]);
+    return base;
+  }, [state.rooms, category, searchQuery]);
 
   const featuredVideoRoom = useMemo(() => {
     return (
@@ -82,20 +112,87 @@ export function LobbyView() {
     );
   }, [state.rooms]);
 
-  const openInfoModal = (title: string, desc: string, emoji: string) => {
+  const activeStudyRoom = useMemo(() => {
+    return state.rooms.find((r) => r.id === "7428193") ?? state.rooms[1] ?? state.rooms[0] ?? null;
+  }, [state.rooms]);
+
+  const closeModal = () => setModal(null);
+
+  const openInfoModal = (
+    title: string,
+    desc: string,
+    emoji: string,
+    gradient = "linear-gradient(135deg,#0B1942,#2563eb)"
+  ) => {
     setModal({
       title,
       desc,
       emoji,
-      badge: "Zustt",
-      gradient: "linear-gradient(135deg, #0ea5e9 0%, #2563eb 100%)",
+      gradient,
+      primaryLabel: "Awesome",
+      onPrimary: closeModal,
     });
   };
 
-  const openRoomModal = (room: Room, idx: number) => {
+  const openCoinModal = () => {
+    setModal({
+      title: "Zustt Coins",
+      desc: `Current balance: ${state.coins} coins.\nTap below to claim a quick +50 daily bonus!`,
+      emoji: "🪙",
+      gradient: "linear-gradient(135deg,#f59e0b,#ea580c)",
+      primaryLabel: "Claim +50 Coins",
+      onPrimary: () => {
+        addCoins(50, "Daily bonus claimed");
+        closeModal();
+      },
+    });
+  };
+
+  const openWelcomeModal = () => {
+    setModal({
+      title: "Welcome To Zustt room",
+      desc: starterClaimed
+        ? "You have already claimed your +100 starter coins. Enjoy studying!"
+        : "Welcome aboard! Claim your +100 starter coins to jumpstart your study streak.",
+      emoji: "🎁",
+      gradient: "linear-gradient(135deg,#06b6d4,#2563eb)",
+      primaryLabel: starterClaimed ? "Close" : "Claim +100 Coins",
+      onPrimary: () => {
+        if (starterClaimed) {
+          closeModal();
+          return;
+        }
+        setStarterClaimed(true);
+        setWelcomeVisible(false);
+        addCoins(100, "Starter gift claimed");
+        openInfoModal(
+          "Gift Claimed!",
+          "+100 starter coins have been added to your Zustt wallet.",
+          "✨",
+          "linear-gradient(135deg,#10b981,#0ea5e9)"
+        );
+      },
+    });
+  };
+
+  const handleEnterRoom = (room: Room) => {
+    const needsPin =
+      room.settings.hasPassword &&
+      room.hostId !== state.currentUser.id &&
+      !state.unlockedRoomIds.includes(room.id);
+
+    closeModal();
+    if (needsPin) {
+      setPendingPinRoom(room);
+      return;
+    }
+    router.push(`/room/${room.id}`);
+  };
+
+  const openRoomModal = (room: Room, idx = 0) => {
     const gradient =
       room.settings.mode === "Video" && room.isFeatured
-        ? "linear-gradient(135deg, #4f46e5 0%, #7c3aed 55%, #ec4899 100%)"
+        ? "linear-gradient(135deg, #4f46e5 0%, #7c3aed 50%, #ec4899 100%)"
         : STUDY_GRADIENTS[idx % STUDY_GRADIENTS.length];
     const emoji =
       room.settings.tag === "Music"
@@ -112,32 +209,12 @@ export function LobbyView() {
       gradient,
       emoji,
       badge: `${room.viewerCount} Online`,
-      room,
+      primaryLabel: "Enter Room",
+      onPrimary: () => {
+        addCoins(20, "Joined room bonus");
+        handleEnterRoom(room);
+      },
     });
-  };
-
-  const handleEnterRoom = (room: Room) => {
-    const needsPin =
-      room.settings.hasPassword &&
-      room.hostId !== state.currentUser.id &&
-      !state.unlockedRoomIds.includes(room.id);
-
-    setModal(null);
-    if (needsPin) {
-      setPendingPinRoom(room);
-      return;
-    }
-    router.push(`/room/${room.id}`);
-  };
-
-  const handleAcceptInvite = () => {
-    addCoins(100, "Joined Zustt welcome room");
-    setToastVisible(false);
-    if (featuredVideoRoom) {
-      openRoomModal(featuredVideoRoom, 0);
-    } else {
-      setActiveTab("study");
-    }
   };
 
   const handleOpenCreate = (mode: RoomMode = "Video") => {
@@ -145,284 +222,478 @@ export function LobbyView() {
     setCreateOpen(true);
   };
 
+  const switchTab = (tab: ShellTab) => {
+    setActiveTab(tab);
+    setMobileMenuOpen(false);
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  };
+
+  const navBtnClass = (tab: ShellTab) =>
+    activeTab === tab
+      ? "w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-sm font-semibold transition-all bg-sky-100/80 dark:bg-cyan-500/15 text-blue-700 dark:text-cyan-300 shadow-sm"
+      : "w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-sm font-semibold transition-all text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5";
+
   return (
-    <div className="min-h-screen bg-slate-100 dark:bg-[#060B19] text-slate-900 dark:text-slate-100 transition-colors duration-300">
-      {/* Centered Mobile-First App Shell */}
-      <div className="max-w-md mx-auto min-h-screen bg-gradient-to-b from-sky-50 via-white to-slate-50 dark:from-[#0B132B] dark:via-[#0E1730] dark:to-[#090F22] shadow-2xl relative flex flex-col">
-        {/* Top Header Bar (No Logo) */}
-        <header className="sticky top-0 z-30 backdrop-blur-md bg-white/85 dark:bg-[#0B132B]/85 border-b border-slate-200/70 dark:border-white/10 px-3 py-2.5">
-          <div className="flex items-center justify-between gap-2">
-            {/* Left: Avatar + Coin Pill */}
-            <div className="flex items-center gap-2.5 min-w-0">
-              <button
-                type="button"
-                onClick={() => setActiveTab("me")}
-                className="relative shrink-0 focus:outline-none"
-                aria-label="Open profile"
-              >
-                <Avatar
-                  initials={state.currentUser.initials}
-                  color="#7c3aed"
-                  ringColor="#22d3ee"
-                  size="sm"
-                  className="!w-10 !h-10 !text-sm shadow-sm"
+    <div className="min-h-screen max-w-[1600px] mx-auto flex relative">
+      {/* Mobile Sidebar Backdrop */}
+      {mobileMenuOpen && (
+        <div
+          onClick={() => setMobileMenuOpen(false)}
+          className="fixed inset-0 bg-slate-950/50 backdrop-blur-sm z-40 lg:hidden"
+        />
+      )}
+
+      {/* 1. LEFT FIXED SIDEBAR (Desktop persistent ~240px, Mobile drawer) */}
+      <aside
+        className={`fixed lg:sticky top-0 left-0 z-50 h-screen w-[240px] shrink-0 bg-white/92 dark:bg-[#0B132B]/95 backdrop-blur-xl border-r border-slate-200/70 dark:border-white/10 flex flex-col justify-between p-4 transition-transform duration-300 ${
+          mobileMenuOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
+        }`}
+      >
+        <div className="space-y-6">
+          {/* Brand Header (Custom Uploaded Zustt Logo) */}
+          <button
+            type="button"
+            onClick={() => switchTab("zustt")}
+            className="w-full flex items-center gap-3 px-2 py-2 rounded-2xl hover:bg-sky-50 dark:hover:bg-white/5 transition text-left"
+          >
+            <img
+              src="/icons/zustt-logo.png"
+              alt="Zustt logo"
+              className="w-10 h-10 rounded-xl object-contain shadow-md shrink-0"
+            />
+            <div>
+              <span className="font-display text-2xl font-bold tracking-tight bg-gradient-to-r from-[#0B1942] via-blue-600 to-cyan-500 dark:from-white dark:via-cyan-300 dark:to-orange-300 bg-clip-text text-transparent">
+                Zustt
+              </span>
+              <p className="text-[11px] font-medium text-slate-400 -mt-1">
+                Study &amp; Video Hub
+              </p>
+            </div>
+          </button>
+
+          {/* Primary Navigation Tabs */}
+          <nav aria-label="Sidebar navigation" className="space-y-1.5">
+            <button
+              type="button"
+              onClick={() => switchTab("zustt")}
+              className={navBtnClass("zustt")}
+            >
+              <span className="flex items-center gap-3">
+                <img
+                  src="/icons/zustt-logo.png"
+                  alt=""
+                  className="w-5 h-5 shrink-0 rounded-md object-contain"
                 />
-                <span className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-emerald-400 border-2 border-white dark:border-[#0B132B]" />
-              </button>
+                <span>Zustt</span>
+              </span>
+            </button>
 
-              {/* Coin Pill */}
-              <button
-                type="button"
-                onClick={() => addCoins(50)}
-                title="Tap to claim +50 bonus coins"
-                className="flex items-center gap-1.5 bg-gradient-to-r from-amber-50 to-orange-50 dark:from-amber-500/20 dark:to-orange-500/20 border border-amber-200 dark:border-amber-400/30 rounded-full px-2.5 py-1 shadow-sm hover:scale-105 active:scale-95 transition"
-              >
-                <span className="w-5 h-5 rounded-full bg-gradient-to-br from-amber-300 to-orange-500 flex items-center justify-center text-[11px] font-black text-white shadow-inner">
-                  🪙
-                </span>
-                <span className="font-display font-bold text-sm text-amber-900 dark:text-amber-200 tabular-nums">
-                  {hydrated ? state.coins : 120}
-                </span>
-                <span className="w-4 h-4 rounded-full bg-orange-500 text-white text-xs font-black flex items-center justify-center leading-none">
-                  +
-                </span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => switchTab("study")}
+              className={navBtnClass("study")}
+            >
+              <span className="flex items-center gap-3">
+                <BookOpen className="w-5 h-5 shrink-0" />
+                <span>Study Room</span>
+              </span>
+            </button>
 
-            {/* Right: Season, Events, Search, Light/Dark Toggle */}
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={() =>
-                  openInfoModal(
-                    "Season Pass",
-                    "Complete daily study streaks to unlock exclusive avatars and badge frames!",
-                    "🏆"
-                  )
+            <button
+              type="button"
+              onClick={() => switchTab("chats")}
+              className={navBtnClass("chats")}
+            >
+              <span className="flex items-center gap-3">
+                <MessageSquare className="w-5 h-5 shrink-0" />
+                <span>Chats</span>
+              </span>
+              <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-rose-500 text-white text-[11px] font-bold flex items-center justify-center shadow-sm">
+                2
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => switchTab("discover")}
+              className={navBtnClass("discover")}
+            >
+              <span className="flex items-center gap-3">
+                <Compass className="w-5 h-5 shrink-0" />
+                <span>Discover</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => switchTab("me")}
+              className={navBtnClass("me")}
+            >
+              <span className="flex items-center gap-3">
+                <User className="w-5 h-5 shrink-0" />
+                <span>Me</span>
+              </span>
+            </button>
+          </nav>
+        </div>
+
+        {/* Bottom Theme Switch */}
+        <div className="pt-4 border-t border-slate-200/70 dark:border-white/10">
+          <button
+            type="button"
+            onClick={toggleColorTheme}
+            className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl bg-slate-100 dark:bg-white/5 hover:bg-slate-200/70 dark:hover:bg-white/10 transition text-sm font-semibold text-slate-700 dark:text-slate-200"
+          >
+            <span className="flex items-center gap-2.5">
+              <span className="text-base">{isDark ? "☀️" : "🌙"}</span>
+              <span>{isDark ? "Light Mode" : "Dark Mode"}</span>
+            </span>
+            <span className="w-9 h-5 rounded-full bg-slate-300 dark:bg-cyan-500 p-0.5 flex items-center transition-colors">
+              <span
+                className={`w-4 h-4 rounded-full bg-white shadow transform transition-transform ${
+                  isDark ? "translate-x-4" : "translate-x-0"
+                }`}
+              />
+            </span>
+          </button>
+        </div>
+      </aside>
+
+      {/* 2. CENTER MAIN AREA (Fluid) */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Sticky Top Header Bar (No Logo) */}
+        <header className="sticky top-0 z-30 h-[68px] lg:h-[72px] backdrop-blur-xl bg-white/82 dark:bg-[#0B132B]/82 border-b border-slate-200/70 dark:border-white/10 px-3.5 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
+          {/* Left: Mobile Menu + Search Input (Desktop) / Avatar + Coin Pill (Mobile) */}
+          <div className="flex items-center gap-2.5 flex-1 min-w-0 max-w-xl">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open menu"
+              className="lg:hidden p-2 rounded-xl bg-slate-100 dark:bg-white/10 text-slate-700 dark:text-slate-200 shrink-0"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!searchQuery.trim()) {
+                  setSearchOpen(true);
+                } else {
+                  setActiveTab("study");
                 }
-                className="flex flex-col items-center px-2 py-1 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 transition"
-              >
-                <span className="text-lg leading-none">🎄</span>
-                <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-300 mt-0.5">
-                  Season
-                </span>
-              </button>
+              }}
+              className="relative flex-1 min-w-0"
+            >
+              <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search study rooms, friends, tasks..."
+                className="w-full pl-10 pr-4 py-2 sm:py-2.5 rounded-2xl bg-slate-100/90 dark:bg-white/5 border border-transparent focus:border-cyan-400 focus:bg-white dark:focus:bg-[#0E1730] outline-none text-sm transition text-slate-800 dark:text-slate-100 placeholder:text-slate-400"
+              />
+            </form>
+          </div>
 
-              <button
-                type="button"
-                onClick={() =>
-                  openInfoModal(
-                    "Live Events",
-                    "Join weekend Quiz & Focus Marathons to win extra rewards!",
-                    "⭐"
-                  )
-                }
-                className="flex flex-col items-center px-2 py-1 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 transition"
-              >
-                <span className="text-lg leading-none">⭐</span>
-                <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-300 mt-0.5">
-                  Events
-                </span>
-              </button>
+          {/* Right: Coin Pill + User Profile Pill + Mobile Theme Toggle */}
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={openCoinModal}
+              title="Manage & claim Zustt Coins"
+              className="flex items-center gap-1.5 sm:gap-2 bg-gradient-to-r from-amber-50 to-orange-50 dark:from-amber-500/15 dark:to-orange-500/15 border border-amber-200/90 dark:border-amber-400/30 rounded-full pl-2 pr-2.5 py-1.5 shadow-sm hover:scale-105 active:scale-95 transition"
+            >
+              <span className="w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-gradient-to-br from-amber-300 to-orange-500 flex items-center justify-center text-[11px] sm:text-xs shadow-inner">
+                🪙
+              </span>
+              <span className="font-display font-bold text-xs sm:text-sm text-amber-900 dark:text-amber-200 tabular-nums">
+                {hydrated ? state.coins : 65}
+              </span>
+              <span className="w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-orange-500 text-white text-xs font-black flex items-center justify-center leading-none">
+                +
+              </span>
+            </button>
 
-              <button
-                type="button"
-                onClick={() => setSearchOpen(true)}
-                title="Search Room ID or User ID"
-                aria-label="Search Room ID or User ID"
-                className="w-9 h-9 rounded-full bg-slate-100 dark:bg-white/10 border border-slate-200 dark:border-white/10 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:scale-105 active:scale-95 transition"
-              >
-                <Search className="w-4 h-4" />
-              </button>
+            <button
+              type="button"
+              onClick={toggleColorTheme}
+              aria-label="Toggle Light/Dark Theme"
+              className="lg:hidden w-9 h-9 rounded-full bg-slate-100 dark:bg-white/10 border border-slate-200 dark:border-white/10 flex items-center justify-center text-base"
+            >
+              <span>{isDark ? "☀️" : "🌙"}</span>
+            </button>
 
-              <button
-                type="button"
-                id="themeToggle"
-                onClick={toggleColorTheme}
-                title="Toggle Light/Dark Theme"
-                aria-label="Toggle Light/Dark Theme"
-                className="w-9 h-9 rounded-full bg-slate-100 dark:bg-white/10 border border-slate-200 dark:border-white/10 flex items-center justify-center text-lg hover:scale-105 active:scale-95 transition"
-              >
-                <span>{isDark ? "☀️" : "🌙"}</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => switchTab("me")}
+              className="flex items-center gap-2.5 pl-1 pr-1 sm:pr-3.5 py-1 rounded-full bg-white dark:bg-white/5 border border-slate-200/80 dark:border-white/10 shadow-sm hover:border-sky-300 dark:hover:border-cyan-400/40 transition"
+            >
+              <Avatar
+                initials={state.currentUser.initials}
+                color="#0B1942"
+                ringColor="#22d3ee"
+                size="xs"
+                className="!w-8 !h-8 !text-xs"
+              />
+              <span className="hidden sm:inline text-sm font-semibold text-slate-700 dark:text-slate-200 max-w-[120px] truncate">
+                {state.currentUser.name}
+              </span>
+            </button>
           </div>
         </header>
 
-        {/* Main Scrollable Content */}
-        <main className="flex-1 px-3.5 pt-4 pb-32 space-y-5">
-          {/* TAB: HOME */}
-          {activeTab === "home" && (
-            <section className="space-y-5">
-              {/* Quick Action Circles: Ranking, Tasks, Friends */}
-              <div className="grid grid-cols-3 gap-3 text-center pt-1">
-                {/* Ranking */}
+        {/* Main Content Panel */}
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-28 lg:pb-10 space-y-6">
+          {/* TAB: ZUSTT (Main Dashboard) */}
+          {activeTab === "zustt" && (
+            <section className="space-y-6">
+              {/* Dismissible Welcome Popup Banner */}
+              {welcomeVisible && (
+                <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-cyan-400 via-sky-500 to-blue-600 text-white p-4 sm:p-5 shadow-[0_12px_32px_-4px_rgba(56,189,248,0.35)] flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-white/30">
+                  <button
+                    type="button"
+                    onClick={openWelcomeModal}
+                    className="flex items-center gap-4 cursor-pointer flex-1 text-left"
+                  >
+                    <div className="w-12 h-12 rounded-2xl bg-amber-300 text-amber-950 font-display font-bold text-sm flex flex-col items-center justify-center shadow-md shrink-0 animate-float">
+                      <span className="text-lg leading-none">✉️</span>
+                      <span className="text-[9px] tracking-wider">HI~</span>
+                    </div>
+                    <div>
+                      <h2 className="font-display text-lg sm:text-xl font-bold leading-tight drop-shadow-sm">
+                        Welcome To Zustt room
+                      </h2>
+                      <p className="text-xs sm:text-sm text-white/90 font-medium mt-0.5">
+                        Tap to open your welcome gift &amp; claim{" "}
+                        <span className="font-bold text-amber-200">
+                          +100 starter coins
+                        </span>
+                        !
+                      </p>
+                    </div>
+                  </button>
+                  <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                    <button
+                      type="button"
+                      onClick={openWelcomeModal}
+                      className="bg-white text-blue-700 font-display font-bold text-xs sm:text-sm px-4 py-2 rounded-full shadow hover:bg-sky-50 active:scale-95 transition"
+                    >
+                      Claim Gift
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWelcomeVisible(false)}
+                      aria-label="Dismiss banner"
+                      className="w-8 h-8 rounded-full bg-white/20 hover:bg-white/35 flex items-center justify-center text-sm font-bold transition"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Top Row: 3 Quick-Action Cards (Ranking, Tasks, Friends) */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <button
                   type="button"
                   onClick={() =>
                     openInfoModal(
                       "Global Ranking",
-                      "Top Focus Leaders this week:\n1. Aarav — 28h\n2. Priya — 24h\n3. Kabir — 21h",
-                      "👑"
+                      "Top Focus Leaders this week:\n\n1. Aarav — 28h 40m\n2. Priya — 24h 15m\n3. Kabir — 21h 50m\n4. Ananya — 19h 10m",
+                      "👑",
+                      "linear-gradient(135deg,#8b5cf6,#ec4899)"
                     )
                   }
-                  className="flex flex-col items-center group"
+                  className="group text-left rounded-3xl p-5 bg-white dark:bg-white/5 border border-slate-200/70 dark:border-white/10 shadow-[0_8px_30px_-6px_rgba(15,23,42,0.08)] hover:shadow-[0_10px_25px_-5px_rgba(15,23,42,0.12)] hover:-translate-y-0.5 transition-all flex items-center gap-4"
                 >
-                  <div className="relative w-16 h-16 rounded-full p-1 bg-gradient-to-tr from-amber-400 via-purple-500 to-cyan-400 shadow-[0_8px_20px_-4px_rgba(15,23,42,0.14)] group-hover:scale-105 active:scale-95 transition">
-                    <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 text-lg drop-shadow">
-                      👑
-                    </span>
-                    <div className="w-full h-full rounded-full bg-rose-100 dark:bg-purple-900/60 flex items-center justify-center text-2xl">
-                      🏅
-                    </div>
+                  <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-amber-300 via-purple-500 to-fuchsia-500 flex items-center justify-center text-2xl shadow-md shrink-0 group-hover:scale-105 transition">
+                    👑
                   </div>
-                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 mt-2">
-                    Ranking
-                  </span>
+                  <div>
+                    <h3 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+                      Ranking
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      You are #14 globally
+                    </p>
+                  </div>
                 </button>
 
-                {/* Tasks */}
                 <button
                   type="button"
                   onClick={() =>
                     openInfoModal(
                       "Daily Tasks",
-                      "• Complete 1 Study Session (+100 coins)\n• Visit a Study Room (+50 coins)\n• Send a HI~ invite (+30 coins)",
-                      "📋"
+                      "Complete tasks to earn bonus Zustt coins:\n\n• Finish 1 Study Session (+100 coins)\n• Join a Video Room (+50 coins)\n• Send a HI~ greeting (+30 coins)",
+                      "📋",
+                      "linear-gradient(135deg,#0ea5e9,#2563eb)"
                     )
                   }
-                  className="flex flex-col items-center group"
+                  className="group text-left rounded-3xl p-5 bg-white dark:bg-white/5 border border-slate-200/70 dark:border-white/10 shadow-[0_8px_30px_-6px_rgba(15,23,42,0.08)] hover:shadow-[0_10px_25px_-5px_rgba(15,23,42,0.12)] hover:-translate-y-0.5 transition-all flex items-center gap-4 relative"
                 >
-                  <div className="relative w-16 h-16 rounded-full p-1 bg-gradient-to-tr from-sky-400 to-indigo-500 shadow-[0_8px_20px_-4px_rgba(15,23,42,0.14)] group-hover:scale-105 active:scale-95 transition flex items-center justify-center">
-                    <span className="absolute top-0 right-0 w-3.5 h-3.5 rounded-full bg-rose-500 border-2 border-white dark:border-[#0B132B]" />
-                    <div className="w-full h-full rounded-full bg-white dark:bg-slate-800 flex items-center justify-center text-3xl">
-                      📋
-                    </div>
+                  <span className="absolute top-3.5 right-3.5 w-2.5 h-2.5 rounded-full bg-rose-500" />
+                  <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-sky-400 to-indigo-600 flex items-center justify-center text-2xl shadow-md shrink-0 group-hover:scale-105 transition">
+                    📋
                   </div>
-                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 mt-2">
-                    Tasks
-                  </span>
+                  <div>
+                    <h3 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+                      Tasks
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      2 of 3 completed today
+                    </p>
+                  </div>
                 </button>
 
-                {/* Friends */}
                 <button
                   type="button"
                   onClick={() =>
                     openInfoModal(
                       "Friends Online",
-                      "• Ananya (In Study Room)\n• Rohan (In Video Room)\n• Sneha (Online)",
-                      "👥"
+                      "Active Study Buddies:\n\n• Ananya — In Study Room\n• Rohan — In Video Room\n• Sneha — Online now",
+                      "👥",
+                      "linear-gradient(135deg,#10b981,#06b6d4)"
                     )
                   }
-                  className="flex flex-col items-center group"
+                  className="group text-left rounded-3xl p-5 bg-white dark:bg-white/5 border border-slate-200/70 dark:border-white/10 shadow-[0_8px_30px_-6px_rgba(15,23,42,0.08)] hover:shadow-[0_10px_25px_-5px_rgba(15,23,42,0.12)] hover:-translate-y-0.5 transition-all flex items-center gap-4"
                 >
-                  <div className="relative w-16 h-16 rounded-full p-1 bg-gradient-to-tr from-emerald-400 to-cyan-500 shadow-[0_8px_20px_-4px_rgba(15,23,42,0.14)] group-hover:scale-105 active:scale-95 transition">
-                    <div className="w-full h-full rounded-full bg-indigo-100 dark:bg-emerald-900/60 flex items-center justify-center text-2xl">
-                      👥
-                    </div>
+                  <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-emerald-400 to-cyan-500 flex items-center justify-center text-2xl shadow-md shrink-0 group-hover:scale-105 transition">
+                    👥
                   </div>
-                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 mt-2">
-                    Friends
-                  </span>
+                  <div>
+                    <h3 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+                      Friends
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      3 friends online now
+                    </p>
+                  </div>
                 </button>
               </div>
 
-              {/* Study & Study Room Header */}
-              <div className="flex items-center justify-between pt-2">
-                <h2 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-                  Study
-                </h2>
+              {/* Section Header: Study + Study Room Button */}
+              <div className="flex items-center justify-between gap-4 pt-2 flex-wrap">
+                <div>
+                  <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+                    Study
+                  </h2>
+                  <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                    Collaborate, focus, and learn together in real time
+                  </p>
+                </div>
                 <button
                   type="button"
-                  onClick={() => setActiveTab("study")}
-                  className="flex items-center gap-1.5 bg-white dark:bg-white/10 border border-slate-200 dark:border-white/15 rounded-full px-3.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-100 shadow-sm hover:bg-sky-50 dark:hover:bg-white/20 active:scale-95 transition"
+                  onClick={() => switchTab("study")}
+                  className="flex items-center gap-2 bg-gradient-to-r from-[#0B1942] to-blue-700 dark:from-cyan-500 dark:to-blue-600 text-white font-display font-semibold text-sm px-5 py-2.5 rounded-2xl shadow-md hover:scale-105 active:scale-95 transition"
                 >
-                  <span>📚</span>
+                  <BookOpen className="w-4 h-4" />
                   <span>Study Room</span>
                 </button>
               </div>
 
-              {/* Featured Video Room Banner */}
-              <div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (featuredVideoRoom) {
-                      openRoomModal(featuredVideoRoom, 2);
-                    } else {
-                      handleOpenCreate("Video");
-                    }
-                  }}
-                  className="banner-shine relative w-full text-left overflow-hidden rounded-3xl p-5 shadow-[0_8px_20px_-4px_rgba(15,23,42,0.18)] border-2 border-amber-200/80 dark:border-white/15 hover:scale-[1.01] active:scale-[0.99] transition"
-                  style={{
-                    background:
-                      "linear-gradient(135deg, #4f46e5 0%, #7c3aed 55%, #ec4899 100%)",
-                  }}
-                >
-                  <span className="inline-block bg-amber-300 text-amber-950 font-display font-bold text-[10px] uppercase tracking-wider px-2.5 py-0.5 rounded-full mb-2 shadow-sm">
-                    Live
-                  </span>
-                  <h3 className="font-display text-2xl font-bold text-white drop-shadow">
+              {/* Featured Banner: Video Room */}
+              <div
+                className="banner-shine relative overflow-hidden rounded-[2rem] p-6 sm:p-8 lg:p-10 shadow-[0_10px_25px_-5px_rgba(15,23,42,0.16)] border border-white/25 flex flex-col md:flex-row md:items-center justify-between gap-6"
+                style={{
+                  background:
+                    "linear-gradient(135deg, #4f46e5 0%, #7c3aed 50%, #ec4899 100%)",
+                }}
+              >
+                <div className="space-y-3 max-w-lg relative z-10">
+                  <div className="inline-flex items-center gap-2 bg-white/20 backdrop-blur-md text-white font-display font-bold text-xs uppercase tracking-wider px-3 py-1 rounded-full">
+                    <span className="w-2 h-2 rounded-full bg-emerald-300 animate-pulse" />
+                    <span>Live HD</span>
+                  </div>
+                  <h3 className="font-display text-3xl sm:text-4xl font-bold text-white drop-shadow">
                     Video Room
                   </h3>
-                  <p className="text-xs text-white/90 font-medium max-w-[68%] mt-1">
-                    Study together, watch YouTube in sync &amp; chat live with friends.
+                  <p className="text-sm sm:text-base text-white/90 font-medium leading-relaxed">
+                    Join live study &amp; video hangouts. Watch synced YouTube videos,
+                    take a voice seat, and keep your focus streak alive!
                   </p>
-                  <div className="absolute right-4 bottom-2 text-6xl drop-shadow-xl animate-float select-none">
-                    📺
+                  <div className="pt-2 flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        featuredVideoRoom
+                          ? openRoomModal(featuredVideoRoom, 4)
+                          : handleOpenCreate("Video")
+                      }
+                      className="inline-flex items-center gap-2.5 bg-white text-indigo-700 font-display font-bold text-sm sm:text-base px-6 py-3 rounded-2xl shadow-lg hover:bg-amber-50 hover:scale-105 active:scale-95 transition"
+                    >
+                      <Play className="w-5 h-5 fill-current" />
+                      <span>Join Room</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenCreate("Video")}
+                      className="inline-flex items-center gap-2 bg-white/15 hover:bg-white/25 backdrop-blur-md border border-white/30 text-white font-display font-semibold text-sm px-5 py-3 rounded-2xl transition"
+                    >
+                      <Plus className="w-4 h-4 stroke-[2.5]" />
+                      <span>Create Room</span>
+                    </button>
                   </div>
-                </button>
+                </div>
+
+                {/* Decorative Play Badge Graphic */}
+                <div className="relative z-10 self-center md:self-auto shrink-0 animate-float">
+                  <div className="w-28 h-28 sm:w-36 sm:h-36 lg:w-40 lg:h-40 rounded-[2rem] bg-white/15 backdrop-blur-lg border border-white/30 flex items-center justify-center shadow-2xl">
+                    <div className="w-18 h-18 sm:w-22 sm:h-22 lg:w-24 lg:h-24 rounded-full bg-gradient-to-br from-amber-300 to-orange-500 flex items-center justify-center shadow-xl">
+                      <Play className="w-9 h-9 sm:w-11 sm:h-11 text-white fill-current ml-1" />
+                    </div>
+                  </div>
+                </div>
               </div>
 
-              {/* Active Rooms Preview List */}
-              <div className="space-y-3 pt-1">
+              {/* Live Active Rooms Grid */}
+              <div className="space-y-4 pt-1">
                 <div className="flex items-center justify-between">
-                  <h3 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+                  <h3 className="font-display text-xl font-bold text-slate-900 dark:text-white">
                     Live Rooms
                   </h3>
                   <button
                     type="button"
-                    onClick={() => handleOpenCreate("Video")}
-                    className="inline-flex items-center gap-1 bg-gradient-to-r from-cyan-500 to-blue-600 text-white text-[11px] font-bold px-3 py-1.5 rounded-full shadow-sm hover:scale-105 active:scale-95 transition"
+                    onClick={() => switchTab("study")}
+                    className="text-xs font-bold text-blue-600 dark:text-cyan-400 hover:underline"
                   >
-                    <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-                    Create Room
+                    View all →
                   </button>
                 </div>
 
-                <div className="space-y-2.5">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {state.rooms.slice(0, 4).map((room, idx) => (
                     <button
                       key={room.id}
                       type="button"
                       onClick={() => openRoomModal(room, idx)}
-                      className="w-full text-left rounded-3xl p-4 text-white shadow-[0_8px_20px_-4px_rgba(15,23,42,0.14)] flex items-center justify-between gap-3 hover:scale-[1.01] active:scale-[0.99] transition"
+                      className="text-left cursor-pointer rounded-3xl p-5 text-white shadow-[0_10px_25px_-5px_rgba(15,23,42,0.12)] hover:-translate-y-1 transition-all flex items-center justify-between gap-3"
                       style={{
                         background: STUDY_GRADIENTS[idx % STUDY_GRADIENTS.length],
                       }}
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 mb-1">
-                          <span className="text-[10px] font-bold uppercase tracking-wider bg-white/25 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
-                            <Users className="w-2.5 h-2.5" />
+                        <div className="flex items-center gap-1.5">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider bg-white/20 px-2.5 py-0.5 rounded-full">
+                            <Users className="w-3 h-3" />
                             {room.viewerCount} Online
                           </span>
                           {room.settings.hasPassword && (
-                            <span className="w-4.5 h-4.5 rounded-full bg-black/25 flex items-center justify-center">
-                              <Lock className="w-2.5 h-2.5" />
-                            </span>
+                            <Lock className="w-3.5 h-3.5 text-amber-200" />
                           )}
                         </div>
-                        <h4 className="font-display text-base font-bold leading-snug truncate">
+                        <h4 className="font-display text-lg font-bold mt-2 truncate">
                           {room.settings.title}
                         </h4>
-                        <p className="text-[11px] text-white/85 mt-0.5 truncate">
+                        <p className="text-xs text-white/85 mt-0.5 truncate">
                           Host: {room.hostName} • {room.settings.mode} • ID: {room.id}
                         </p>
                       </div>
-                      <div className="text-4xl shrink-0 select-none">
+                      <span className="text-4xl sm:text-5xl shrink-0 select-none">
                         {STUDY_EMOJIS[idx % STUDY_EMOJIS.length]}
-                      </div>
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -432,22 +703,27 @@ export function LobbyView() {
 
           {/* TAB: STUDY ROOM */}
           {activeTab === "study" && (
-            <section className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
-                  Study Room
-                </h2>
+            <section className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h2 className="font-display text-2xl sm:text-3xl font-bold">
+                    Study Room
+                  </h2>
+                  <p className="text-sm text-slate-500 dark:text-slate-400">
+                    Pick a live room or create your own focus session
+                  </p>
+                </div>
                 <button
                   type="button"
                   onClick={() => handleOpenCreate("Video")}
-                  className="bg-gradient-to-r from-cyan-500 to-blue-600 text-white text-xs font-bold px-3.5 py-2 rounded-full shadow-md hover:scale-105 active:scale-95 transition"
+                  className="bg-gradient-to-r from-cyan-500 to-blue-600 text-white font-display font-bold text-sm px-5 py-2.5 rounded-2xl shadow-md hover:scale-105 active:scale-95 transition"
                 >
-                  + Create
+                  + Create Room
                 </button>
               </div>
 
               {/* Category Filter Pills */}
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
                 {CATEGORY_PILLS.map((pill) => {
                   const active = category === pill;
                   return (
@@ -455,10 +731,10 @@ export function LobbyView() {
                       key={pill}
                       type="button"
                       onClick={() => setCategory(pill)}
-                      className={`px-3.5 h-8 rounded-full text-xs font-semibold border transition shrink-0 ${
+                      className={`px-4 h-9 rounded-full text-xs font-bold border transition shrink-0 ${
                         active
                           ? "bg-blue-600 dark:bg-cyan-500 border-blue-600 dark:border-cyan-500 text-white dark:text-slate-950 shadow-sm"
-                          : "bg-white dark:bg-white/10 border-slate-200 dark:border-white/15 text-slate-600 dark:text-slate-200"
+                          : "bg-white dark:bg-white/5 border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300"
                       }`}
                     >
                       {pill}
@@ -467,18 +743,21 @@ export function LobbyView() {
                 })}
               </div>
 
-              <div className="space-y-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {filteredRooms.length === 0 ? (
-                  <div className="rounded-3xl p-8 text-center bg-white dark:bg-slate-800/70 border border-slate-200 dark:border-white/10">
-                    <p className="font-display font-bold text-slate-700 dark:text-slate-200">
-                      No rooms in this category yet
+                  <div className="md:col-span-2 rounded-3xl p-10 text-center bg-white dark:bg-white/5 border border-slate-200/70 dark:border-white/10">
+                    <p className="font-display font-bold text-lg text-slate-800 dark:text-white">
+                      No rooms match this search
                     </p>
                     <button
                       type="button"
-                      onClick={() => setCategory("All")}
-                      className="mt-3 text-xs font-semibold text-blue-600 dark:text-cyan-400"
+                      onClick={() => {
+                        setCategory("All");
+                        setSearchQuery("");
+                      }}
+                      className="mt-3 text-sm font-bold text-blue-600 dark:text-cyan-400"
                     >
-                      Show all rooms
+                      Reset filters
                     </button>
                   </div>
                 ) : (
@@ -487,25 +766,25 @@ export function LobbyView() {
                       key={room.id}
                       type="button"
                       onClick={() => openRoomModal(room, idx)}
-                      className="w-full text-left cursor-pointer rounded-3xl p-4 text-white shadow-[0_8px_20px_-4px_rgba(15,23,42,0.14)] flex items-center justify-between gap-3 hover:scale-[1.01] transition"
+                      className="text-left cursor-pointer rounded-3xl p-6 text-white shadow-[0_10px_25px_-5px_rgba(15,23,42,0.12)] hover:-translate-y-1 transition-all flex items-center justify-between gap-3"
                       style={{
                         background: STUDY_GRADIENTS[idx % STUDY_GRADIENTS.length],
                       }}
                     >
                       <div className="min-w-0 flex-1">
-                        <span className="text-[10px] font-bold uppercase tracking-wider bg-white/20 px-2 py-0.5 rounded-full">
+                        <span className="inline-block text-[11px] font-bold uppercase tracking-wider bg-white/20 px-2.5 py-0.5 rounded-full">
                           {room.viewerCount} Online
                         </span>
-                        <h3 className="font-display text-lg font-bold mt-1 truncate">
+                        <h3 className="font-display text-xl font-bold mt-2 truncate">
                           {room.settings.title}
                         </h3>
-                        <p className="text-xs text-white/85 truncate">
+                        <p className="text-xs text-white/85 mt-1 truncate">
                           Host: {room.hostName} • {room.settings.tag} • ID: {room.id}
                         </p>
                       </div>
-                      <div className="text-4xl shrink-0 select-none">
+                      <span className="text-5xl shrink-0 select-none">
                         {STUDY_EMOJIS[idx % STUDY_EMOJIS.length]}
-                      </div>
+                      </span>
                     </button>
                   ))
                 )}
@@ -515,39 +794,68 @@ export function LobbyView() {
 
           {/* TAB: CHATS */}
           {activeTab === "chats" && (
-            <section className="space-y-3">
-              <h2 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
-                Chats
-              </h2>
-
-              <div className="space-y-2.5">
+            <section className="space-y-5">
+              <h2 className="font-display text-2xl sm:text-3xl font-bold">Chats</h2>
+              <div className="space-y-3">
                 <button
                   type="button"
                   onClick={() =>
                     openInfoModal(
                       "Zustt Team",
-                      "Welcome to Zustt! Start your first Study or Video Room today and claim bonus coins.",
-                      "🎉"
+                      "Welcome to Zustt! Start your first Study Room or Video Room session today and earn bonus coins.",
+                      "🎉",
+                      "linear-gradient(135deg,#0B1942,#2563eb)"
                     )
                   }
-                  className="w-full text-left cursor-pointer p-3.5 rounded-2xl bg-white dark:bg-slate-800/80 border border-slate-100 dark:border-white/10 shadow-sm flex items-center justify-between gap-3 hover:bg-sky-50/60 dark:hover:bg-slate-800 transition"
+                  className="w-full text-left cursor-pointer p-4 rounded-3xl bg-white dark:bg-white/5 border border-slate-200/70 dark:border-white/10 shadow-[0_8px_30px_-6px_rgba(15,23,42,0.08)] hover:shadow-[0_10px_25px_-5px_rgba(15,23,42,0.12)] transition flex items-center justify-between gap-3"
                 >
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-center gap-3.5 min-w-0">
                     <img
                       src="/icons/zustt-logo.png"
                       alt="Zustt"
-                      className="w-11 h-11 rounded-full object-contain shrink-0 shadow-sm"
+                      className="w-12 h-12 rounded-2xl object-contain shrink-0"
                     />
                     <div className="min-w-0">
-                      <h4 className="font-display font-bold text-sm text-slate-900 dark:text-white">
-                        Zustt Team
-                      </h4>
+                      <h4 className="font-display font-bold text-base">Zustt Team</h4>
                       <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                        Welcome to Zustt! Claim your free starter coins.
+                        Welcome To Zustt room! Claim your +100 starter coins.
                       </p>
                     </div>
                   </div>
-                  <span className="w-5 h-5 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                  <span className="w-6 h-6 rounded-full bg-rose-500 text-white text-xs font-bold flex items-center justify-center shrink-0">
+                    1
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    openInfoModal(
+                      "Study Group Alpha",
+                      "Ananya: Starting the 50-minute Pomodoro session in 5 minutes!",
+                      "📚",
+                      "linear-gradient(135deg,#10b981,#06b6d4)"
+                    )
+                  }
+                  className="w-full text-left cursor-pointer p-4 rounded-3xl bg-white dark:bg-white/5 border border-slate-200/70 dark:border-white/10 shadow-[0_8px_30px_-6px_rgba(15,23,42,0.08)] hover:shadow-[0_10px_25px_-5px_rgba(15,23,42,0.12)] transition flex items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <Avatar
+                      initials="AN"
+                      color="#ec4899"
+                      ringColor="#22d3ee"
+                      size="md"
+                    />
+                    <div className="min-w-0">
+                      <h4 className="font-display font-bold text-base">
+                        Study Group Alpha
+                      </h4>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                        Ananya: Starting the 50-min Pomodoro in 5 mins!
+                      </p>
+                    </div>
+                  </div>
+                  <span className="w-6 h-6 rounded-full bg-rose-500 text-white text-xs font-bold flex items-center justify-center shrink-0">
                     1
                   </span>
                 </button>
@@ -557,7 +865,7 @@ export function LobbyView() {
                     key={room.id}
                     type="button"
                     onClick={() => handleEnterRoom(room)}
-                    className="w-full text-left p-3.5 rounded-2xl bg-white dark:bg-slate-800/80 border border-slate-100 dark:border-white/10 shadow-sm flex items-center gap-3 hover:bg-sky-50/60 dark:hover:bg-slate-800 transition"
+                    className="w-full text-left p-4 rounded-3xl bg-white dark:bg-white/5 border border-slate-200/70 dark:border-white/10 shadow-[0_8px_30px_-6px_rgba(15,23,42,0.08)] hover:shadow-[0_10px_25px_-5px_rgba(15,23,42,0.12)] transition flex items-center gap-3.5"
                   >
                     <Avatar
                       initials={room.hostInitials}
@@ -566,15 +874,15 @@ export function LobbyView() {
                       size="md"
                     />
                     <div className="min-w-0 flex-1">
-                      <h4 className="font-display font-bold text-sm text-slate-900 dark:text-white truncate">
+                      <h4 className="font-display font-bold text-base truncate">
                         {room.settings.title}
                       </h4>
                       <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                         {room.messages[room.messages.length - 1]?.text ??
-                          "Tap to join live room chat"}
+                          "Tap to enter live room chat"}
                       </p>
                     </div>
-                    <span className="text-[10px] font-semibold text-cyan-600 dark:text-cyan-400 shrink-0">
+                    <span className="text-xs font-bold text-blue-600 dark:text-cyan-400 shrink-0">
                       {room.viewerCount} live
                     </span>
                   </button>
@@ -583,50 +891,87 @@ export function LobbyView() {
             </section>
           )}
 
-          {/* TAB: PROFILE (ME) */}
+          {/* TAB: DISCOVER */}
+          {activeTab === "discover" && (
+            <section className="space-y-6">
+              <h2 className="font-display text-2xl sm:text-3xl font-bold">Discover</h2>
+              <div className="rounded-3xl p-8 bg-white dark:bg-white/5 border border-slate-200/70 dark:border-white/10 shadow-[0_8px_30px_-6px_rgba(15,23,42,0.08)] text-center space-y-3">
+                <div className="text-5xl">🧭</div>
+                <h3 className="font-display text-xl font-bold">
+                  Find New Study Communities
+                </h3>
+                <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                  Connect with learners preparing for the same goals. Join live Video
+                  Rooms and Study Rooms tailored for focus.
+                </p>
+                <div className="pt-1 flex flex-wrap justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => switchTab("study")}
+                    className="inline-flex items-center gap-2 bg-gradient-to-r from-cyan-500 to-blue-600 text-white font-display font-bold text-sm px-6 py-2.5 rounded-2xl shadow-md hover:scale-105 transition"
+                  >
+                    Browse Study Rooms
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSearchOpen(true)}
+                    className="inline-flex items-center gap-2 bg-slate-100 dark:bg-white/10 text-slate-800 dark:text-white font-display font-bold text-sm px-6 py-2.5 rounded-2xl transition"
+                  >
+                    Search by Room ID
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* TAB: ME */}
           {activeTab === "me" && (
-            <section className="space-y-4">
-              <div className="rounded-3xl p-5 bg-gradient-to-br from-indigo-600 via-blue-600 to-cyan-500 text-white shadow-[0_8px_20px_-4px_rgba(15,23,42,0.18)] flex items-center gap-4">
+            <section className="space-y-6">
+              <div className="rounded-3xl p-6 sm:p-8 bg-gradient-to-br from-[#0B1942] via-blue-700 to-cyan-500 text-white shadow-[0_10px_25px_-5px_rgba(15,23,42,0.16)] flex flex-col sm:flex-row items-center gap-6">
                 <Avatar
                   initials={state.currentUser.initials}
-                  color="#4f46e5"
+                  color="#2563eb"
                   ringColor="rgba(255,255,255,0.65)"
                   size="xl"
-                  className="shadow-lg"
+                  className="!w-24 !h-24 !text-2xl shadow-xl"
                 />
-                <div className="min-w-0">
-                  <h2 className="font-display text-xl font-bold truncate">
+                <div className="text-center sm:text-left">
+                  <h2 className="font-display text-2xl sm:text-3xl font-bold">
                     {state.currentUser.name}
                   </h2>
-                  <p className="text-xs text-white/85">
-                    ID: {state.currentUser.id} • Level {state.currentUser.level}
+                  <p className="text-sm text-white/85 mt-1">
+                    ID: {state.currentUser.id} • Level {state.currentUser.level} Focus
+                    Scholar
                   </p>
-                  <div className="flex flex-wrap gap-2 mt-2 text-[11px] font-semibold">
-                    <span className="bg-white/20 px-2.5 py-0.5 rounded-full">
+                  <div className="flex flex-wrap justify-center sm:justify-start gap-2.5 mt-3 text-xs font-semibold">
+                    <span className="bg-white/20 backdrop-blur px-3 py-1 rounded-full">
                       142 Friends
                     </span>
-                    <span className="bg-white/20 px-2.5 py-0.5 rounded-full">
+                    <span className="bg-white/20 backdrop-blur px-3 py-1 rounded-full">
                       34h Focused
+                    </span>
+                    <span className="bg-amber-300/25 border border-amber-200/40 px-3 py-1 rounded-full">
+                      7 Day Streak 🔥
                     </span>
                   </div>
                 </div>
               </div>
 
-              <div className="rounded-3xl bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-white/10 divide-y divide-slate-100 dark:divide-white/10 shadow-sm overflow-hidden">
+              <div className="rounded-3xl bg-white dark:bg-white/5 border border-slate-200/70 dark:border-white/10 divide-y divide-slate-100 dark:divide-white/10 shadow-[0_8px_30px_-6px_rgba(15,23,42,0.08)] overflow-hidden">
                 <button
                   type="button"
                   onClick={toggleColorTheme}
-                  className="w-full px-4 py-3.5 flex items-center justify-between text-sm font-medium hover:bg-slate-50 dark:hover:bg-white/5 transition"
+                  className="w-full px-5 py-4 flex items-center justify-between text-sm font-semibold hover:bg-slate-50 dark:hover:bg-white/5 transition"
                 >
                   <span>Appearance</span>
-                  <span className="text-xs font-semibold text-blue-600 dark:text-cyan-400">
+                  <span className="text-xs font-bold text-blue-600 dark:text-cyan-400">
                     {isDark ? "🌙 Dark Mode" : "☀️ Light Mode"}
                   </span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setSearchOpen(true)}
-                  className="w-full px-4 py-3.5 flex items-center justify-between text-sm font-medium hover:bg-slate-50 dark:hover:bg-white/5 transition"
+                  className="w-full px-5 py-4 flex items-center justify-between text-sm font-semibold hover:bg-slate-50 dark:hover:bg-white/5 transition"
                 >
                   <span>Find Room or User ID</span>
                   <Search className="w-4 h-4 text-slate-400" />
@@ -634,7 +979,7 @@ export function LobbyView() {
                 <button
                   type="button"
                   onClick={() => handleOpenCreate("Video")}
-                  className="w-full px-4 py-3.5 flex items-center justify-between text-sm font-medium hover:bg-slate-50 dark:hover:bg-white/5 transition"
+                  className="w-full px-5 py-4 flex items-center justify-between text-sm font-semibold hover:bg-slate-50 dark:hover:bg-white/5 transition"
                 >
                   <span>Create a Study / Video Room</span>
                   <Plus className="w-4 h-4 text-blue-600 dark:text-cyan-400" />
@@ -643,121 +988,271 @@ export function LobbyView() {
             </section>
           )}
         </main>
+      </div>
 
-        {/* Floating Welcome Toast */}
-        {toastVisible && (
-          <div className="fixed bottom-20 left-1/2 -translate-x-1/2 w-[calc(100%-24px)] max-w-[420px] z-30">
-            <div className="relative bg-gradient-to-r from-cyan-400 via-sky-400 to-blue-500 text-white rounded-2xl px-4 py-3 shadow-[0_12px_28px_-6px_rgba(11,25,66,0.28)] flex items-center justify-between gap-3 border border-white/40">
+      {/* 3. RIGHT CONTEXTUAL SIDEBAR (~300px on xl screens) */}
+      <aside className="hidden xl:flex flex-col w-[300px] shrink-0 sticky top-0 h-screen overflow-y-auto border-l border-slate-200/70 dark:border-white/10 bg-white/70 dark:bg-[#0B132B]/70 backdrop-blur-xl p-5 space-y-6">
+        {/* Active Study Room Status Card */}
+        <div className="rounded-3xl p-5 bg-gradient-to-br from-sky-500 to-blue-600 text-white shadow-[0_10px_25px_-5px_rgba(15,23,42,0.14)] space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold uppercase tracking-wider bg-white/20 px-2.5 py-0.5 rounded-full flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-emerald-300 animate-pulse" />
+              Live Now
+            </span>
+            <span className="text-xs font-semibold text-white/90">
+              {activeStudyRoom?.viewerCount ?? 18} online
+            </span>
+          </div>
+          <div>
+            <h3 className="font-display text-lg font-bold">Active Study Room</h3>
+            <p className="text-xs text-white/85 mt-0.5 truncate">
+              {activeStudyRoom?.settings.title ?? "Deep Focus Pomodoro • 50/10"}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              activeStudyRoom
+                ? openRoomModal(activeStudyRoom, 0)
+                : handleOpenCreate("Video")
+            }
+            className="w-full py-2.5 rounded-xl bg-white text-blue-700 font-display font-bold text-sm hover:bg-sky-50 active:scale-95 transition shadow-sm"
+          >
+            Enter Room
+          </button>
+        </div>
+
+        {/* Quick Daily Tasks Checklist */}
+        <div className="rounded-3xl p-5 bg-white dark:bg-white/5 border border-slate-200/70 dark:border-white/10 shadow-[0_8px_30px_-6px_rgba(15,23,42,0.08)] space-y-3.5">
+          <div className="flex items-center justify-between">
+            <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+              Daily Tasks
+            </h3>
+            <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+              2/3 Done
+            </span>
+          </div>
+          <ul className="space-y-2.5 text-sm">
+            <li className="flex items-center gap-2.5 text-slate-400 line-through">
+              <span className="w-5 h-5 rounded-lg bg-emerald-500 text-white flex items-center justify-center text-xs shrink-0">
+                ✓
+              </span>
+              <span>Open Zustt dashboard</span>
+            </li>
+            <li className="flex items-center gap-2.5 text-slate-400 line-through">
+              <span className="w-5 h-5 rounded-lg bg-emerald-500 text-white flex items-center justify-center text-xs shrink-0">
+                ✓
+              </span>
+              <span>Check global ranking</span>
+            </li>
+            <li>
               <button
                 type="button"
-                onClick={handleAcceptInvite}
-                className="flex items-center gap-3 cursor-pointer flex-1 min-w-0 text-left"
+                onClick={() =>
+                  featuredVideoRoom
+                    ? openRoomModal(featuredVideoRoom, 4)
+                    : handleOpenCreate("Video")
+                }
+                className="w-full text-left flex items-center gap-2.5 text-slate-700 dark:text-slate-200 hover:text-blue-600 dark:hover:text-cyan-400 transition"
               >
-                <div className="w-10 h-10 rounded-xl bg-amber-300 text-amber-900 flex items-center justify-center text-xl font-bold shadow shrink-0 animate-bounce">
-                  📚
+                <span className="w-5 h-5 rounded-lg border-2 border-slate-300 dark:border-slate-500 shrink-0" />
+                <span className="font-medium">Join a Video Room (+50)</span>
+              </button>
+            </li>
+          </ul>
+        </div>
+
+        {/* Online Friends List */}
+        <div className="rounded-3xl p-5 bg-white dark:bg-white/5 border border-slate-200/70 dark:border-white/10 shadow-[0_8px_30px_-6px_rgba(15,23,42,0.08)] space-y-3.5">
+          <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+            Online Friends
+          </h3>
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="relative shrink-0">
+                  <Avatar
+                    initials="AN"
+                    color="#ec4899"
+                    ringColor="#ffffff"
+                    size="sm"
+                  />
+                  <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 border-white dark:border-[#0B132B]" />
                 </div>
                 <div className="min-w-0">
-                  <p className="font-display font-bold text-sm leading-tight drop-shadow-sm truncate">
-                    Welcome To Zustt room
+                  <p className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                    Ananya
                   </p>
-                  <p className="text-[10px] font-bold text-white/90">
-                    Tap to join live focus session (+100 coins)
+                  <p className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium">
+                    In Study Room
                   </p>
                 </div>
-              </button>
+              </div>
               <button
                 type="button"
-                onClick={() => setToastVisible(false)}
-                aria-label="Dismiss welcome banner"
-                className="w-7 h-7 rounded-full bg-white/25 hover:bg-white/40 flex items-center justify-center text-xs font-bold shrink-0"
+                onClick={() =>
+                  activeStudyRoom
+                    ? openRoomModal(activeStudyRoom, 0)
+                    : handleOpenCreate("Video")
+                }
+                className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-sky-50 dark:bg-cyan-500/15 text-blue-600 dark:text-cyan-300 hover:bg-sky-100 transition"
               >
-                ✕
+                Join
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="relative shrink-0">
+                  <Avatar
+                    initials="RO"
+                    color="#6366f1"
+                    ringColor="#ffffff"
+                    size="sm"
+                  />
+                  <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 border-white dark:border-[#0B132B]" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                    Rohan
+                  </p>
+                  <p className="text-[10px] text-indigo-600 dark:text-indigo-400 font-medium">
+                    In Video Room
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  featuredVideoRoom
+                    ? openRoomModal(featuredVideoRoom, 4)
+                    : handleOpenCreate("Video")
+                }
+                className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-sky-50 dark:bg-cyan-500/15 text-blue-600 dark:text-cyan-300 hover:bg-sky-100 transition"
+              >
+                Join
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="relative shrink-0">
+                  <Avatar
+                    initials="SN"
+                    color="#14b8a6"
+                    ringColor="#ffffff"
+                    size="sm"
+                  />
+                  <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 border-white dark:border-[#0B132B]" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                    Sneha
+                  </p>
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400 font-medium">
+                    Online now
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  openInfoModal(
+                    "Hi Sneha!",
+                    "Sent a friendly HI~ wave to Sneha.",
+                    "👋",
+                    "linear-gradient(135deg,#0ea5e9,#2563eb)"
+                  )
+                }
+                className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-slate-100 dark:bg-white/10 text-slate-600 dark:text-slate-300 hover:bg-slate-200 transition"
+              >
+                HI~
               </button>
             </div>
           </div>
-        )}
+        </div>
+      </aside>
 
-        {/* Fixed Bottom Navigation Bar */}
-        <nav
-          aria-label="Bottom navigation"
-          className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md z-40 bg-white/95 dark:bg-[#0B132B]/95 backdrop-blur-lg border-t border-slate-200/80 dark:border-white/10 px-2 py-2 shadow-2xl"
-        >
-          <div className="grid grid-cols-4 items-center text-center">
-            <button
-              type="button"
-              onClick={() => setActiveTab("home")}
-              className={`flex flex-col items-center gap-0.5 py-1 transition ${
-                activeTab === "home"
-                  ? "text-blue-600 dark:text-cyan-400"
-                  : "text-slate-500 dark:text-slate-400"
-              }`}
-            >
-              <img
-                src="/icons/zustt-logo.png"
-                alt="Zustt"
-                className="w-6 h-6 rounded-md object-contain shadow-sm"
-              />
-              <span className="text-[10px] font-bold">Zustt</span>
-            </button>
+      {/* Mobile Fixed Bottom Navigation Bar (< lg only) */}
+      <nav
+        aria-label="Mobile bottom navigation"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#0B132B]/95 backdrop-blur-lg border-t border-slate-200/80 dark:border-white/10 px-2 py-2 shadow-2xl"
+      >
+        <div className="grid grid-cols-4 items-center text-center max-w-md mx-auto">
+          <button
+            type="button"
+            onClick={() => switchTab("zustt")}
+            className={`flex flex-col items-center gap-0.5 py-1 transition ${
+              activeTab === "zustt"
+                ? "text-blue-600 dark:text-cyan-400"
+                : "text-slate-500 dark:text-slate-400"
+            }`}
+          >
+            <img
+              src="/icons/zustt-logo.png"
+              alt="Zustt"
+              className="w-6 h-6 rounded-md object-contain shadow-sm"
+            />
+            <span className="text-[10px] font-bold">Zustt</span>
+          </button>
 
-            <button
-              type="button"
-              onClick={() => setActiveTab("study")}
-              className={`relative flex flex-col items-center gap-0.5 py-1 transition ${
-                activeTab === "study"
-                  ? "text-blue-600 dark:text-cyan-400"
-                  : "text-slate-500 dark:text-slate-400"
-              }`}
-            >
-              <span className="absolute top-0.5 right-6 w-2 h-2 rounded-full bg-rose-500" />
-              <span className="text-xl leading-none">📚</span>
-              <span className="text-[10px] font-semibold">Study Room</span>
-            </button>
+          <button
+            type="button"
+            onClick={() => switchTab("study")}
+            className={`relative flex flex-col items-center gap-0.5 py-1 transition ${
+              activeTab === "study"
+                ? "text-blue-600 dark:text-cyan-400"
+                : "text-slate-500 dark:text-slate-400"
+            }`}
+          >
+            <span className="absolute top-0.5 right-6 w-2 h-2 rounded-full bg-rose-500" />
+            <span className="text-xl leading-none">📚</span>
+            <span className="text-[10px] font-semibold">Study Room</span>
+          </button>
 
-            <button
-              type="button"
-              onClick={() => setActiveTab("chats")}
-              className={`relative flex flex-col items-center gap-0.5 py-1 transition ${
-                activeTab === "chats"
-                  ? "text-blue-600 dark:text-cyan-400"
-                  : "text-slate-500 dark:text-slate-400"
-              }`}
-            >
-              <span className="absolute -top-0.5 right-5 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center">
-                1
-              </span>
-              <span className="text-xl leading-none">💬</span>
-              <span className="text-[10px] font-semibold">Chats</span>
-            </button>
+          <button
+            type="button"
+            onClick={() => switchTab("chats")}
+            className={`relative flex flex-col items-center gap-0.5 py-1 transition ${
+              activeTab === "chats"
+                ? "text-blue-600 dark:text-cyan-400"
+                : "text-slate-500 dark:text-slate-400"
+            }`}
+          >
+            <span className="absolute -top-0.5 right-5 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center">
+              2
+            </span>
+            <span className="text-xl leading-none">💬</span>
+            <span className="text-[10px] font-semibold">Chats</span>
+          </button>
 
-            <button
-              type="button"
-              onClick={() => setActiveTab("me")}
-              className={`flex flex-col items-center gap-0.5 py-1 transition ${
-                activeTab === "me"
-                  ? "text-blue-600 dark:text-cyan-400"
-                  : "text-slate-500 dark:text-slate-400"
-              }`}
-            >
-              <span className="text-xl leading-none">👤</span>
-              <span className="text-[10px] font-semibold">Me</span>
-            </button>
-          </div>
-        </nav>
-      </div>
+          <button
+            type="button"
+            onClick={() => switchTab("me")}
+            className={`flex flex-col items-center gap-0.5 py-1 transition ${
+              activeTab === "me"
+                ? "text-blue-600 dark:text-cyan-400"
+                : "text-slate-500 dark:text-slate-400"
+            }`}
+          >
+            <span className="text-xl leading-none">👤</span>
+            <span className="text-[10px] font-semibold">Me</span>
+          </button>
+        </div>
+      </nav>
 
-      {/* Playful Room / Info Modal */}
+      {/* Interactive Modal */}
       {modal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm"
-          onClick={() => setModal(null)}
+          onClick={closeModal}
         >
           <div
             role="dialog"
             aria-modal="true"
             aria-label={modal.title}
             onClick={(e) => e.stopPropagation()}
-            className="animate-modal w-full max-w-sm rounded-3xl overflow-hidden bg-white dark:bg-slate-900 shadow-2xl border border-white/20"
+            className="animate-modal w-full max-w-md rounded-3xl overflow-hidden bg-white dark:bg-slate-900 shadow-2xl border border-white/20"
           >
             <div
               className="p-6 text-white text-center relative"
@@ -765,51 +1260,38 @@ export function LobbyView() {
             >
               <button
                 type="button"
-                onClick={() => setModal(null)}
+                onClick={closeModal}
                 aria-label="Close modal"
-                className="absolute top-3 right-3 w-8 h-8 rounded-full bg-black/20 hover:bg-black/40 text-white font-bold flex items-center justify-center transition"
+                className="absolute top-3.5 right-3.5 w-8 h-8 rounded-full bg-black/20 hover:bg-black/40 text-white font-bold flex items-center justify-center transition"
               >
                 <X className="w-4 h-4" />
               </button>
               <div className="text-5xl mb-2 drop-shadow-lg">{modal.emoji}</div>
-              <span className="inline-block text-[10px] font-bold uppercase tracking-wider bg-white/25 px-2.5 py-0.5 rounded-full mb-1">
-                {modal.badge}
-              </span>
+              {modal.badge && (
+                <span className="inline-block text-[10px] font-bold uppercase tracking-wider bg-white/25 px-2.5 py-0.5 rounded-full mb-1">
+                  {modal.badge}
+                </span>
+              )}
               <h3 className="font-display text-2xl font-bold drop-shadow">
                 {modal.title}
               </h3>
             </div>
-
-            <div className="p-5 space-y-4">
+            <div className="p-6 space-y-5">
               <p className="text-sm text-slate-600 dark:text-slate-300 text-center whitespace-pre-line leading-relaxed">
                 {modal.desc}
               </p>
-
-              <div className="flex gap-2.5">
-                {modal.room ? (
-                  <button
-                    type="button"
-                    onClick={() => handleEnterRoom(modal.room!)}
-                    className="flex-1 bg-gradient-to-r from-blue-600 to-cyan-500 text-white font-display font-bold py-3 rounded-2xl shadow-md hover:opacity-95 active:scale-95 transition"
-                  >
-                    Join Now
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      addCoins(25, "Checked activity");
-                      setModal(null);
-                    }}
-                    className="flex-1 bg-gradient-to-r from-blue-600 to-cyan-500 text-white font-display font-bold py-3 rounded-2xl shadow-md hover:opacity-95 active:scale-95 transition"
-                  >
-                    Claim +25
-                  </button>
-                )}
+              <div className="flex gap-3">
                 <button
                   type="button"
-                  onClick={() => setModal(null)}
-                  className="flex-1 bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 font-display font-bold py-3 rounded-2xl hover:bg-slate-200 dark:hover:bg-slate-700 active:scale-95 transition"
+                  onClick={modal.onPrimary}
+                  className="flex-1 bg-gradient-to-r from-blue-600 to-cyan-500 text-white font-display font-bold py-3 rounded-2xl shadow-md hover:opacity-95 active:scale-95 transition"
+                >
+                  {modal.primaryLabel}
+                </button>
+                <button
+                  type="button"
+                  onClick={closeModal}
+                  className="flex-1 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-display font-bold py-3 rounded-2xl hover:bg-slate-200 dark:hover:bg-slate-700 transition"
                 >
                   Close
                 </button>

@@ -67,7 +67,7 @@ export default function RootLayout({
           }}
         />
       </head>
-      <body className="min-h-full bg-slate-100 dark:bg-[#060B19] text-slate-900 dark:text-slate-100 font-sans transition-colors duration-300 selection:bg-cyan-400/30">
+      <body className="min-h-full bg-gradient-to-br from-sky-50 via-white to-indigo-50/60 dark:from-[#060B19] dark:via-[#0B132B] dark:to-[#070D20] text-slate-900 dark:text-slate-100 font-sans transition-colors duration-300 selection:bg-cyan-400/30">
         <AppProvider>
           <ServiceWorkerRegister />
           {children}

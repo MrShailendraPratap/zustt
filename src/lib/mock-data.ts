@@ -665,6 +665,6 @@ export const INITIAL_PERSISTED_STATE: PersistedState = {
   },
   unlockedRoomIds: [],
   dismissedBannerRoomIds: [],
-  coins: 120,
+  coins: 65,
   colorTheme: "light",
 };
