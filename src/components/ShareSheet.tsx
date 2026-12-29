@@ -48,7 +48,7 @@ export function ShareSheet({
     if (typeof window !== "undefined") {
       return `${window.location.origin}/room/${roomId}`;
     }
-    return `https://zustt.app/room/${roomId}`;
+    return `https://zustt.vercel.app/room/${roomId}`;
   };
 
   const handleCopyLink = async () => {
