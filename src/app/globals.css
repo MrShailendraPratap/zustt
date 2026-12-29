@@ -1,26 +1,173 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --bg-base: #0d0e12;
+  --bg-surface: #171921;
+  --bg-elevated: #1e212b;
+  --border-default: #242733;
+  --text-primary: #f5f7fb;
+  --text-secondary: #9ca3b5;
+  --text-muted: #687085;
+  --accent-cyan: #00c8ff;
+  --accent-gold: #e5b869;
+  --font-plus-jakarta: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-jetbrains-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-background: var(--bg-base);
+  --color-foreground: var(--text-primary);
+  --color-surface: var(--bg-surface);
+  --color-elevated: var(--bg-elevated);
+  --color-border: var(--border-default);
+  --color-cyan-accent: var(--accent-cyan);
+  --color-gold-accent: var(--accent-gold);
+  --font-sans: var(--font-plus-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+html,
+body {
+  background-color: var(--bg-base);
+  color: var(--text-primary);
+  font-family: var(--font-plus-jakarta), ui-sans-serif, system-ui, sans-serif;
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Custom sleek scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #2c3040 transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: #2c3040;
+  border-radius: 9999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: #3a4054;
+}
+
+/* Hide scrollbars cleanly for horizontal tab strips */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Speaking pulse animation around voice seats */
+@keyframes speaking-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(0, 200, 255, 0.55), 0 0 0 2px rgba(229, 184, 105, 0.9);
+  }
+  65% {
+    box-shadow: 0 0 0 7px rgba(0, 200, 255, 0), 0 0 0 2px rgba(0, 200, 255, 0.95);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(0, 200, 255, 0), 0 0 0 2px rgba(229, 184, 105, 0.9);
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+.seat-speaking {
+  animation: speaking-pulse 1.9s ease-out infinite;
+}
+
+@keyframes modal-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-modal {
+  animation: modal-enter 0.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes sheet-up {
+  from {
+    opacity: 0.4;
+    transform: translateY(100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-sheet-up {
+  animation: sheet-up 0.26s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Room background theme styles */
+.room-theme-brief {
+  background: radial-gradient(circle at 18% 8%, rgba(0, 200, 255, 0.06), transparent 42%),
+    radial-gradient(circle at 85% 0%, rgba(229, 184, 105, 0.05), transparent 36%),
+    #0d0e12;
+}
+
+.room-theme-midnight {
+  background: radial-gradient(circle at 15% 10%, rgba(0, 200, 255, 0.16), transparent 48%),
+    radial-gradient(circle at 88% 85%, rgba(28, 72, 130, 0.28), transparent 50%),
+    linear-gradient(180deg, #09101f 0%, #0b0f18 100%);
+}
+
+.room-theme-emerald {
+  background: radial-gradient(circle at 20% 10%, rgba(20, 184, 166, 0.14), transparent 46%),
+    radial-gradient(circle at 80% 90%, rgba(16, 110, 92, 0.22), transparent 50%),
+    linear-gradient(180deg, #071412 0%, #0b1111 100%);
+}
+
+.room-theme-sunset {
+  background: radial-gradient(circle at 82% 8%, rgba(229, 184, 105, 0.17), transparent 45%),
+    radial-gradient(circle at 12% 82%, rgba(190, 92, 72, 0.16), transparent 50%),
+    linear-gradient(180deg, #171014 0%, #0f0d11 100%);
+}
+
+/* Sleek dark range slider */
+input[type="range"].vibe-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 9999px;
+  background: #242733;
+  outline: none;
+}
+
+input[type="range"].vibe-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: #f5f7fb;
+  border: 2px solid #00c8ff;
+  box-shadow: 0 2px 10px rgba(0, 200, 255, 0.45);
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+input[type="range"].vibe-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
+
+input[type="range"].vibe-slider.gold-slider::-webkit-slider-thumb {
+  border-color: #e5b869;
+  box-shadow: 0 2px 10px rgba(229, 184, 105, 0.4);
 }
