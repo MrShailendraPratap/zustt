@@ -1,4 +1,4 @@
-const CACHE_NAME = "viberoom-pwa-v1";
+const CACHE_NAME = "zustt-pwa-v1";
 const PRECACHE_URLS = [
   "/",
   "/manifest.json",

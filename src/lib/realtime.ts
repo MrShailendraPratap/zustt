@@ -35,7 +35,7 @@ class LocalMockRealtimeAdapter implements RealtimeAdapter {
   private ensureBroadcast() {
     if (typeof window === "undefined") return null;
     if (!this.broadcast && "BroadcastChannel" in window) {
-      this.broadcast = new BroadcastChannel("viberoom_realtime_v1");
+      this.broadcast = new BroadcastChannel("zustt_realtime_v1");
       this.broadcast.onmessage = (msg: MessageEvent<RealtimeEvent>) => {
         if (!msg.data?.roomId) return;
         this.emitLocal(msg.data);

@@ -5,14 +5,14 @@ import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "VibeRoom — Video & Voice Watch Party",
+  title: "Zustt — Video & Voice Watch Party",
   description:
     "Watch synced YouTube videos, take a seat on the 12-seat voice stage, and chat live with friends.",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "VibeRoom",
+    title: "Zustt",
   },
   icons: {
     icon: [

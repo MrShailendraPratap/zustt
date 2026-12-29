@@ -48,7 +48,7 @@ export function ShareSheet({
     if (typeof window !== "undefined") {
       return `${window.location.origin}/room/${roomId}`;
     }
-    return `https://viberoom.app/room/${roomId}`;
+    return `https://zustt.app/room/${roomId}`;
   };
 
   const handleCopyLink = async () => {
@@ -65,7 +65,7 @@ export function ShareSheet({
 
   const handleSharePlatform = async (platform: string) => {
     const url = getRoomUrl();
-    const text = `Join my watch party "${roomTitle}" (Video ID: ${roomId}) on VibeRoom!`;
+    const text = `Join my watch party "${roomTitle}" (Video ID: ${roomId}) on Zustt!`;
     if (platform === "WhatsApp") {
       window.open(`https://wa.me/?text=${encodeURIComponent(`${text} ${url}`)}`, "_blank", "noopener,noreferrer");
       return;

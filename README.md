@@ -1,4 +1,4 @@
-# VibeRoom — Video & Voice Watch-Party
+# Zustt — Video & Voice Watch-Party
 
 A dark-mode Video & Voice Watch-Party web application inspired by WePlay's Video Voice Room, built with **Next.js (App Router)**, **TypeScript**, **Tailwind CSS**, **Lucide React**, and **PWA** support (`manifest.json` + service worker).
 

@@ -118,11 +118,11 @@ export function LobbyView() {
             <div className="flex items-center gap-2.5 shrink-0">
               <img
                 src="/icons/icon-192.png"
-                alt="VibeRoom"
+                alt="Zustt"
                 className="w-8 h-8 rounded-xl border border-white/10 shadow-sm"
               />
               <span className="font-bold tracking-tight text-base sm:text-lg text-white hidden sm:inline">
-                Vibe<span className="text-[#00c8ff]">Room</span>
+                Zustt<span className="text-[#00c8ff]">.</span>
               </span>
             </div>
 
