@@ -645,7 +645,13 @@ export const INITIAL_ROOMS: Room[] = [
 ];
 
 export const INITIAL_PERSISTED_STATE: PersistedState = {
-  currentUser: CURRENT_USER,
+  currentUser: {
+    ...CURRENT_USER,
+    name: "Zustt Learner",
+    initials: "ZL",
+    id: "884012",
+    level: 12,
+  },
   rooms: INITIAL_ROOMS,
   recentRoomIds: ["9402817", "7428193", "5182940"],
   joinedRoomIds: ["9402817", "7428193", "6391042"],
@@ -659,4 +665,6 @@ export const INITIAL_PERSISTED_STATE: PersistedState = {
   },
   unlockedRoomIds: [],
   dismissedBannerRoomIds: [],
+  coins: 120,
+  colorTheme: "light",
 };

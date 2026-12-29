@@ -127,6 +127,8 @@ export interface AudioSettings {
   micMuted: boolean;
 }
 
+export type ColorTheme = "light" | "dark";
+
 export interface PersistedState {
   currentUser: UserProfile;
   rooms: Room[];
@@ -136,4 +138,6 @@ export interface PersistedState {
   audio: AudioSettings;
   unlockedRoomIds: string[];
   dismissedBannerRoomIds: string[];
+  coins: number;
+  colorTheme: ColorTheme;
 }

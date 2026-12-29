@@ -271,9 +271,9 @@ export function YouTubePlayer({
   }, [volume, muted, playerReady]);
 
   return (
-    <div className="rounded-2xl bg-[#171921]/90 border border-[#242733] overflow-hidden shadow-[0_14px_40px_rgba(0,0,0,0.38)]">
+    <div className="rounded-3xl bg-white dark:bg-[#0E1730] border border-slate-200 dark:border-white/10 overflow-hidden shadow-[0_8px_20px_-4px_rgba(15,23,42,0.14)]">
       {/* Player Stage */}
-      <div className="relative aspect-video w-full bg-[#090a0e]">
+      <div className="relative aspect-video w-full bg-slate-900">
         {playback.currentVideoId ? (
           <>
             <div
@@ -291,17 +291,17 @@ export function YouTubePlayer({
             )}
           </>
         ) : (
-          <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-[radial-gradient(circle_at_50%_35%,rgba(0,200,255,0.09),transparent_62%)]">
-            <div className="w-14 h-14 rounded-2xl bg-[#171921] border border-[#2a2e3d] flex items-center justify-center text-[#00c8ff] mb-4 shadow-lg">
+          <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-gradient-to-br from-indigo-600 via-violet-600 to-pink-500">
+            <div className="w-14 h-14 rounded-2xl bg-white/20 backdrop-blur-md border border-white/30 flex items-center justify-center text-white mb-4 shadow-lg">
               <TvMinimalPlay className="w-7 h-7" />
             </div>
-            <p className="text-sm sm:text-base font-medium text-[#e5e7eb] max-w-md leading-relaxed">
+            <p className="text-sm sm:text-base font-medium text-white max-w-md leading-relaxed">
               Choose a YouTube video to watch and chat with friends in the whole room
             </p>
             <button
               type="button"
               onClick={onOpenQueue}
-              className="mt-5 inline-flex items-center gap-2 h-10 px-5 rounded-xl bg-[#00c8ff] hover:bg-[#24d3ff] text-[#0d0e12] text-sm font-bold shadow-[0_6px_22px_rgba(0,200,255,0.28)] transition-all active:scale-[0.98]"
+              className="mt-5 inline-flex items-center gap-2 h-10 px-5 rounded-full bg-amber-300 hover:bg-amber-200 text-amber-950 text-sm font-display font-bold shadow-md transition-all active:scale-[0.98]"
             >
               <Plus className="w-4 h-4 stroke-[2.5]" />
               Add video
@@ -311,7 +311,7 @@ export function YouTubePlayer({
       </div>
 
       {/* Synced Playback Control Bar */}
-      <div className="px-3.5 sm:px-4 py-2.5 bg-[#13151c] border-t border-[#242733] flex items-center justify-between gap-3">
+      <div className="px-3.5 sm:px-4 py-2.5 bg-slate-50 dark:bg-[#0B132B] border-t border-slate-200 dark:border-white/10 flex items-center justify-between gap-3">
         {/* Track Meta */}
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <button
@@ -319,7 +319,7 @@ export function YouTubePlayer({
             disabled={!currentVideo}
             onClick={() => onTogglePlay(!playback.isPlaying)}
             aria-label={playback.isPlaying ? "Pause video" : "Play video"}
-            className="w-8 h-8 rounded-full bg-[#00c8ff] disabled:bg-[#242733] text-[#0d0e12] disabled:text-[#687085] flex items-center justify-center shrink-0 hover:bg-[#22d3ff] transition-colors"
+            className="w-8 h-8 rounded-full bg-gradient-to-r from-blue-600 to-cyan-500 disabled:from-slate-300 disabled:to-slate-300 dark:disabled:from-slate-700 dark:disabled:to-slate-700 text-white disabled:text-slate-500 flex items-center justify-center shrink-0 hover:opacity-95 transition-colors"
           >
             {playback.isPlaying ? (
               <Pause className="w-4 h-4 fill-current" />
@@ -333,7 +333,7 @@ export function YouTubePlayer({
             disabled={queue.length === 0}
             onClick={onNext}
             aria-label="Play next video in queue"
-            className="w-8 h-8 rounded-full bg-[#1e212b] hover:bg-[#282d3a] border border-[#2a2e3d] disabled:opacity-40 text-[#f5f7fb] flex items-center justify-center shrink-0 transition-colors"
+            className="w-8 h-8 rounded-full bg-white dark:bg-white/10 hover:bg-slate-100 dark:hover:bg-white/20 border border-slate-200 dark:border-white/15 disabled:opacity-40 text-slate-700 dark:text-white flex items-center justify-center shrink-0 transition-colors"
           >
             <SkipForward className="w-3.5 h-3.5" />
           </button>
@@ -343,21 +343,23 @@ export function YouTubePlayer({
               <>
                 <div className="flex items-center gap-1.5 min-w-0">
                   {currentVideo.isLive && (
-                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[10px] font-bold shrink-0">
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-600 dark:text-rose-300 text-[10px] font-bold shrink-0">
                       <Radio className="w-2.5 h-2.5" />
                       LIVE
                     </span>
                   )}
-                  <p className="text-xs sm:text-sm font-semibold text-white truncate">
+                  <p className="text-xs sm:text-sm font-display font-bold text-slate-900 dark:text-white truncate">
                     {currentVideo.title}
                   </p>
                 </div>
-                <p className="text-[11px] text-[#9ca3b5] truncate">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                   Added by {currentVideo.addedBy}
                 </p>
               </>
             ) : (
-              <p className="text-xs text-[#9ca3b5]">No video queued yet</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                No video queued yet
+              </p>
             )}
           </div>
         </div>
@@ -368,21 +370,21 @@ export function YouTubePlayer({
             type="button"
             onClick={onOpenVolume}
             aria-label="Adjust video and voice volume"
-            className="hidden sm:flex items-center justify-center w-8 h-8 rounded-lg bg-[#1e212b] hover:bg-[#272b38] border border-[#2a2e3d] text-[#9ca3b5] hover:text-white transition-colors"
+            className="hidden sm:flex items-center justify-center w-8 h-8 rounded-full bg-white dark:bg-white/10 hover:bg-slate-100 dark:hover:bg-white/20 border border-slate-200 dark:border-white/15 text-slate-600 dark:text-slate-200 transition-colors"
           >
             {muted || volume === 0 ? (
-              <VolumeX className="w-4 h-4 text-rose-400" />
+              <VolumeX className="w-4 h-4 text-rose-500" />
             ) : (
-              <Volume2 className="w-4 h-4 text-[#00c8ff]" />
+              <Volume2 className="w-4 h-4 text-sky-500 dark:text-cyan-400" />
             )}
           </button>
 
           <button
             type="button"
             onClick={onOpenQueue}
-            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#1e212b] hover:bg-[#272b38] border border-[#2d3242] text-xs font-semibold text-white transition-colors"
+            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-white dark:bg-white/10 hover:bg-slate-100 dark:hover:bg-white/20 border border-slate-200 dark:border-white/15 text-xs font-bold text-slate-800 dark:text-white transition-colors"
           >
-            <ListMusic className="w-3.5 h-3.5 text-[#e5b869]" />
+            <ListMusic className="w-3.5 h-3.5 text-amber-500" />
             <span className="font-mono">{queue.length}/20</span>
           </button>
         </div>

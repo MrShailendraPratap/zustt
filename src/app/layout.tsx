@@ -6,13 +6,13 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://zustt.vercel.app"),
-  title: "Zustt — Private Video & Voice Watch-Party",
+  title: "Zustt - Study & Video Room",
   description:
-    "An intimate obsidian velvet lounge for synced YouTube screenings, 12-seat voice salons, and live conversation.",
+    "Study together, watch synced YouTube lectures, join voice seats, and chat live with friends on Zustt.",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
-    statusBarStyle: "black-translucent",
+    statusBarStyle: "default",
     title: "Zustt",
   },
   icons: {
@@ -24,22 +24,22 @@ export const metadata: Metadata = {
     apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
   },
   openGraph: {
-    title: "Zustt — Private Video & Voice Watch-Party",
+    title: "Zustt - Study & Video Room",
     description:
-      "An intimate obsidian velvet lounge for synced YouTube screenings, 12-seat voice salons, and live conversation.",
+      "Study together, watch synced YouTube lectures, join voice seats, and chat live with friends.",
     images: [{ url: "/icons/icon-512.png", width: 512, height: 512, alt: "Zustt" }],
   },
   twitter: {
     card: "summary",
-    title: "Zustt — Private Video & Voice Watch-Party",
+    title: "Zustt - Study & Video Room",
     description:
-      "Synced YouTube screenings, 12-seat voice salons, and live conversation.",
+      "Study together, watch synced YouTube lectures, join voice seats, and chat live.",
     images: ["/icons/icon-512.png"],
   },
 };
 
 export const viewport: Viewport = {
-  themeColor: "#090a0d",
+  themeColor: "#f0f9ff",
   width: "device-width",
   initialScale: 1,
   maximumScale: 1,
@@ -52,17 +52,22 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark h-full antialiased">
+    <html lang="en" className="light h-full antialiased" suppressHydrationWarning>
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         {/* eslint-disable-next-line @next/next/no-page-custom-font */}
         <link
-          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,400;1,500;1,600&display=swap"
+          href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap"
           rel="stylesheet"
         />
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{var t=localStorage.getItem('zustt_color_theme');if(t==='dark'){document.documentElement.classList.remove('light');document.documentElement.classList.add('dark');}}catch(e){}})();`,
+          }}
+        />
       </head>
-      <body className="min-h-full bg-[#090a0d] text-[#f6f3ec] font-sans selection:bg-[#d4af6a]/30 selection:text-[#f6f3ec]">
+      <body className="min-h-full bg-slate-100 dark:bg-[#060B19] text-slate-900 dark:text-slate-100 font-sans transition-colors duration-300 selection:bg-cyan-400/30">
         <AppProvider>
           <ServiceWorkerRegister />
           {children}

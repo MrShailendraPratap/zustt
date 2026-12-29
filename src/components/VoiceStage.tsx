@@ -69,18 +69,18 @@ export function VoiceStage({
   return (
     <section
       aria-label="12-seat voice stage"
-      className="rounded-2xl bg-[#171921]/80 backdrop-blur-md border border-[#242733] p-3.5 sm:p-4"
+      className="rounded-3xl bg-white/90 dark:bg-[#0E1730]/90 backdrop-blur-md border border-slate-200 dark:border-white/10 p-3.5 sm:p-4 shadow-[0_8px_20px_-4px_rgba(15,23,42,0.1)]"
     >
       <div className="flex items-center justify-between mb-2.5">
         <div className="flex items-center gap-2">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-[#9ca3b5]">
+          <h2 className="font-display text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
             Voice Stage
           </h2>
-          <span className="text-[11px] font-mono text-[#e5b869] bg-[#e5b869]/12 border border-[#e5b869]/25 px-1.5 py-0.5 rounded-md">
+          <span className="text-[11px] font-mono font-bold text-amber-700 dark:text-amber-300 bg-amber-100 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-400/25 px-1.5 py-0.5 rounded-full">
             {seats.filter((s) => s.status === "occupied").length}/12
           </span>
         </div>
-        <span className="text-[11px] text-[#687085] hidden sm:inline">
+        <span className="text-[11px] text-slate-500 dark:text-slate-400 hidden sm:inline">
           Tap any empty seat to join on mic
         </span>
       </div>
@@ -112,7 +112,7 @@ export function VoiceStage({
                     <Avatar
                       initials={seat.user.initials}
                       color={seat.user.avatarColor}
-                      ringColor={isMe ? "#00c8ff" : "#e5b869"}
+                      ringColor={isMe ? "#0ea5e9" : "#f59e0b"}
                       size="lg"
                       speaking={seat.isSpeaking && !seat.isMuted}
                     />
@@ -120,7 +120,7 @@ export function VoiceStage({
                     {isHostSeat && (
                       <span
                         title="Host"
-                        className="absolute -top-1.5 -right-1 w-4.5 h-4.5 rounded-full bg-[#e5b869] text-[#0d0e12] flex items-center justify-center shadow"
+                        className="absolute -top-1.5 -right-1 w-4.5 h-4.5 rounded-full bg-amber-400 text-amber-950 flex items-center justify-center shadow"
                       >
                         <Crown className="w-2.5 h-2.5 stroke-[2.5]" />
                       </span>
@@ -129,17 +129,17 @@ export function VoiceStage({
                     {isPartnerSlot && !isHostSeat && (
                       <span
                         title="Partner Seat"
-                        className="absolute -top-1.5 -right-1 w-4.5 h-4.5 rounded-full bg-[#00c8ff] text-[#0d0e12] flex items-center justify-center shadow"
+                        className="absolute -top-1.5 -right-1 w-4.5 h-4.5 rounded-full bg-cyan-400 text-slate-950 flex items-center justify-center shadow"
                       >
                         <HeartHandshake className="w-2.5 h-2.5 stroke-[2.5]" />
                       </span>
                     )}
                     {/* Mic status dot */}
                     <span
-                      className={`absolute -bottom-0.5 -right-0.5 w-4.5 h-4.5 rounded-full border-2 border-[#171921] flex items-center justify-center ${
+                      className={`absolute -bottom-0.5 -right-0.5 w-4.5 h-4.5 rounded-full border-2 border-white dark:border-[#0E1730] flex items-center justify-center ${
                         seat.isMuted
                           ? "bg-rose-500 text-white"
-                          : "bg-[#0d0e12] text-[#00c8ff]"
+                          : "bg-sky-500 text-white"
                       }`}
                     >
                       {seat.isMuted ? (
@@ -150,14 +150,14 @@ export function VoiceStage({
                     </span>
                   </>
                 ) : seat.status === "locked" ? (
-                  <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-[#0d0e12]/80 border-2 border-[#e5b869]/45 flex items-center justify-center text-[#e5b869]/75 group-hover:border-[#e5b869] transition-colors">
+                  <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-slate-100 dark:bg-slate-900/80 border-2 border-amber-300 dark:border-amber-400/45 flex items-center justify-center text-amber-600 dark:text-amber-300 group-hover:border-amber-500 transition-colors">
                     <Lock className="w-4 h-4" />
                   </div>
                 ) : (
-                  <div className="relative w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-[#0d0e12]/55 border-2 border-[#e5b869]/55 group-hover:border-[#00c8ff] group-hover:bg-[#00c8ff]/10 flex items-center justify-center text-[#e5b869]/80 group-hover:text-[#00c8ff] transition-all">
+                  <div className="relative w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-sky-50 dark:bg-slate-900/60 border-2 border-dashed border-sky-300 dark:border-amber-400/50 group-hover:border-blue-500 group-hover:bg-sky-100 dark:group-hover:bg-cyan-500/15 flex items-center justify-center text-sky-500 dark:text-amber-300 transition-all">
                     <Plus className="w-4 h-4 sm:w-5 sm:h-5" />
                     {isPartnerSlot && (
-                      <span className="absolute -top-1.5 -right-1 w-4.5 h-4.5 rounded-full bg-[#171921] border border-[#e5b869]/60 text-[#e5b869] flex items-center justify-center">
+                      <span className="absolute -top-1.5 -right-1 w-4.5 h-4.5 rounded-full bg-white dark:bg-slate-800 border border-amber-400 text-amber-500 flex items-center justify-center">
                         <HeartHandshake className="w-2.5 h-2.5" />
                       </span>
                     )}
@@ -166,12 +166,12 @@ export function VoiceStage({
               </div>
 
               <span
-                className={`text-[10px] sm:text-xs max-w-full truncate font-medium ${
+                className={`text-[10px] sm:text-xs max-w-full truncate font-semibold ${
                   seat.status === "occupied"
                     ? isMe
-                      ? "text-[#00c8ff]"
-                      : "text-[#e5e7eb]"
-                    : "text-[#687085]"
+                      ? "text-blue-600 dark:text-cyan-400"
+                      : "text-slate-800 dark:text-slate-100"
+                    : "text-slate-500 dark:text-slate-400"
                 }`}
               >
                 {seat.status === "occupied" && seat.user

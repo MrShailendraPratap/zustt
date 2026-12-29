@@ -1,15 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import {
-  X,
-  Lock,
-  Mic,
-  Gavel,
-  PlaySquare,
-  Gamepad2,
-  Sparkles,
-} from "lucide-react";
+import { X, Lock, Mic, Gavel, PlaySquare, Gamepad2, Sparkles } from "lucide-react";
 import { useApp } from "@/context/AppContext";
 import { ROOM_MODES, ROOM_TAGS } from "@/lib/mock-data";
 import type { Room, RoomMode, RoomTag } from "@/types/room";
@@ -67,42 +59,46 @@ function CreateRoomForm({
     }
 
     const room = createRoom({
-      title: title.trim() || `${tag} ${mode} Salon`,
+      title: title.trim() || `${tag} ${mode} Room`,
       mode,
       tag,
       hasPassword,
       pin: hasPassword ? cleanPin : "2222",
     });
 
-    showToast(`Salon #${room.id} is now live at the top of the lounge!`, "success");
     onClose();
     onCreated?.(room);
   };
 
   return (
     <div
-      className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md"
+      className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Create Voice Room"
-        className="animate-modal w-full max-w-lg max-h-[90vh] flex flex-col rounded-[22px] bg-[#111319]/96 border border-[rgba(212,175,106,0.24)] shadow-[0_28px_90px_rgba(0,0,0,0.75)] overflow-hidden"
+        aria-label="Create Room"
+        className="animate-modal w-full max-w-md max-h-[90vh] flex flex-col rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/15 shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="shrink-0 flex items-center justify-between px-6 py-4 bg-[#111319] border-b border-[rgba(212,175,106,0.14)]">
+        <div
+          className="shrink-0 flex items-center justify-between px-5 py-4 text-white"
+          style={{
+            background: "linear-gradient(135deg, #0ea5e9 0%, #2563eb 100%)",
+          }}
+        >
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-[#d4af6a]/14 border border-[rgba(212,175,106,0.35)] flex items-center justify-center text-[#e8c98e]">
+            <div className="w-8 h-8 rounded-xl bg-white/20 flex items-center justify-center">
               <Sparkles className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="font-editorial text-lg text-[#f6f3ec] leading-tight">
-                Create Voice Room
+              <h2 className="font-display text-lg font-bold leading-tight">
+                Create Study / Video Room
               </h2>
-              <p className="text-[11px] text-[#a8a399]">
-                Generates a unique 7-digit Video ID
+              <p className="text-[11px] text-white/85">
+                Generates a unique 7-digit Room ID
               </p>
             </div>
           </div>
@@ -110,18 +106,18 @@ function CreateRoomForm({
             type="button"
             onClick={onClose}
             aria-label="Close create room modal"
-            className="w-8 h-8 rounded-full bg-[#1a1d26] hover:bg-[#222633] text-[#a8a399] hover:text-[#f6f3ec] flex items-center justify-center transition-colors"
+            className="w-8 h-8 rounded-full bg-black/20 hover:bg-black/35 flex items-center justify-center transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <form onSubmit={handleConfirm} className="flex-1 overflow-y-auto p-6 space-y-5">
+        <form onSubmit={handleConfirm} className="flex-1 overflow-y-auto p-5 space-y-4">
           {/* Room Title */}
           <div>
             <label
               htmlFor="create-room-title"
-              className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-[#d4af6a] mb-2"
+              className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5"
             >
               Room Title
             </label>
@@ -131,19 +127,23 @@ function CreateRoomForm({
               maxLength={48}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. Late Night Jazz & Cinema Salon"
-              className="w-full h-11 px-4 rounded-xl bg-[#090a0d] border border-[rgba(212,175,106,0.2)] focus:border-[#d4af6a] focus:outline-none text-sm text-[#f6f3ec] placeholder:text-[#6f6c66]"
+              placeholder="e.g. Pomodoro & Math Revision"
+              className="w-full h-11 px-4 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-white/10 focus:border-sky-500 focus:outline-none text-sm text-slate-900 dark:text-white placeholder:text-slate-400"
             />
           </div>
 
           {/* Password toggle + PIN */}
-          <div className="rounded-xl bg-[#090a0d]/85 border border-[rgba(212,175,106,0.16)] p-4 space-y-3">
+          <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-white/10 p-3.5 space-y-3">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <Lock className="w-4 h-4 text-[#d4af6a]" />
+                <Lock className="w-4 h-4 text-amber-500" />
                 <div>
-                  <p className="text-sm font-medium text-[#f6f3ec]">Password Protection</p>
-                  <p className="text-xs text-[#6f6c66]">Require a 4-digit PIN to enter</p>
+                  <p className="text-sm font-semibold text-slate-800 dark:text-white">
+                    Password Protection
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Require a 4-digit PIN to enter
+                  </p>
                 </div>
               </div>
               <button
@@ -153,11 +153,11 @@ function CreateRoomForm({
                 aria-label="Toggle room password"
                 onClick={() => setHasPassword((prev) => !prev)}
                 className={`relative w-11 h-6 rounded-full transition-colors duration-200 ${
-                  hasPassword ? "bg-[#d4af6a]" : "bg-[#242733]"
+                  hasPassword ? "bg-sky-500" : "bg-slate-300 dark:bg-slate-600"
                 }`}
               >
                 <span
-                  className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-[#090a0d] shadow transition-transform duration-200 ${
+                  className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform duration-200 ${
                     hasPassword ? "translate-x-5" : "translate-x-0"
                   }`}
                 />
@@ -165,8 +165,11 @@ function CreateRoomForm({
             </div>
 
             {hasPassword && (
-              <div className="pt-2.5 border-t border-[rgba(212,175,106,0.12)] flex items-center justify-between gap-4">
-                <label htmlFor="create-room-pin" className="text-xs text-[#a8a399] font-medium">
+              <div className="pt-2.5 border-t border-slate-200 dark:border-white/10 flex items-center justify-between gap-4">
+                <label
+                  htmlFor="create-room-pin"
+                  className="text-xs text-slate-600 dark:text-slate-300 font-semibold"
+                >
                   4-Digit PIN
                 </label>
                 <input
@@ -176,7 +179,7 @@ function CreateRoomForm({
                   maxLength={4}
                   value={pin}
                   onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
-                  className="w-32 h-10 px-3 rounded-lg bg-[#111319] border border-[rgba(212,175,106,0.3)] focus:border-[#e8c98e] focus:outline-none text-center font-mono text-base tracking-[0.35em] text-[#e8c98e]"
+                  className="w-28 h-10 px-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-white/15 focus:border-sky-500 focus:outline-none text-center font-mono text-base tracking-[0.3em] text-slate-900 dark:text-cyan-300"
                 />
               </div>
             )}
@@ -184,10 +187,10 @@ function CreateRoomForm({
 
           {/* Room Mode Selector */}
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#d4af6a] mb-2.5">
+            <p className="text-xs font-bold text-slate-600 dark:text-slate-300 mb-2">
               Room Mode
             </p>
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-2 gap-2">
               {ROOM_MODES.map((item) => {
                 const active = mode === item.mode;
                 return (
@@ -195,34 +198,32 @@ function CreateRoomForm({
                     key={item.mode}
                     type="button"
                     onClick={() => setMode(item.mode)}
-                    className={`relative p-3.5 rounded-xl border text-left transition-all ${
+                    className={`relative p-3 rounded-2xl border text-left transition-all ${
                       active
-                        ? "bg-[#d4af6a]/14 border-[#d4af6a] shadow-[0_0_24px_rgba(212,175,106,0.12)]"
-                        : "bg-[#090a0d]/70 border-[rgba(212,175,106,0.16)] hover:border-[rgba(212,175,106,0.38)]"
+                        ? "bg-sky-50 dark:bg-cyan-500/15 border-sky-500 dark:border-cyan-400"
+                        : "bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-white/10"
                     }`}
                   >
                     {item.isNew && (
-                      <span className="absolute top-2.5 right-2.5 px-1.5 py-0.5 rounded-full bg-[#d4af6a] text-[#090a0d] text-[9px] font-bold tracking-wider">
+                      <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded-full bg-amber-400 text-amber-950 text-[9px] font-bold">
                         NEW
                       </span>
                     )}
                     <div
-                      className={`w-8 h-8 rounded-lg mb-2 flex items-center justify-center ${
+                      className={`w-8 h-8 rounded-xl mb-1.5 flex items-center justify-center ${
                         active
-                          ? "bg-[#d4af6a] text-[#090a0d]"
-                          : "bg-[#1a1d26] text-[#a8a399]"
+                          ? "bg-blue-600 dark:bg-cyan-400 text-white dark:text-slate-950"
+                          : "bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300"
                       }`}
                     >
                       {MODE_ICON[item.mode]}
                     </div>
-                    <p
-                      className={`text-sm font-semibold ${
-                        active ? "text-[#f6f3ec]" : "text-[#d9d4c9]"
-                      }`}
-                    >
+                    <p className="font-display text-sm font-bold text-slate-900 dark:text-white">
                       {item.mode}
                     </p>
-                    <p className="text-[11px] text-[#8a867e] mt-0.5">{item.subtitle}</p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {item.subtitle}
+                    </p>
                   </button>
                 );
               })}
@@ -231,7 +232,7 @@ function CreateRoomForm({
 
           {/* Room Tag Pills */}
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#d4af6a] mb-2.5">
+            <p className="text-xs font-bold text-slate-600 dark:text-slate-300 mb-2">
               Room Tag
             </p>
             <div className="flex flex-wrap gap-2">
@@ -242,10 +243,10 @@ function CreateRoomForm({
                     key={t}
                     type="button"
                     onClick={() => setTag(t)}
-                    className={`px-4 h-9 rounded-full text-xs font-medium border transition-all ${
+                    className={`px-3.5 h-8 rounded-full text-xs font-semibold border transition-all ${
                       active
-                        ? "bg-[#d4af6a]/18 border-[#d4af6a] text-[#e8c98e]"
-                        : "bg-[#090a0d] border-[rgba(212,175,106,0.16)] text-[#a8a399] hover:text-[#f6f3ec] hover:border-[rgba(212,175,106,0.35)]"
+                        ? "bg-blue-600 dark:bg-cyan-500 border-blue-600 dark:border-cyan-500 text-white dark:text-slate-950"
+                        : "bg-white dark:bg-slate-800 border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300"
                     }`}
                   >
                     {t}
@@ -256,17 +257,17 @@ function CreateRoomForm({
           </div>
 
           {/* Actions */}
-          <div className="flex items-center gap-3 pt-2">
+          <div className="flex items-center gap-2.5 pt-2">
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 h-11 rounded-full border border-[rgba(212,175,106,0.22)] hover:bg-[#1a1d26] text-sm font-medium text-[#c7c2b8] hover:text-[#f6f3ec] transition-colors"
+              className="flex-1 h-11 rounded-2xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-sm font-display font-bold text-slate-700 dark:text-slate-200 transition-colors"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="flex-[1.5] h-11 rounded-full bg-gradient-to-b from-[#e8c98e] to-[#cfa65d] hover:from-[#f0d7a6] hover:to-[#d8b26e] text-[#090a0d] text-sm font-semibold shadow-[0_8px_24px_rgba(212,175,106,0.25)] transition-all"
+              className="flex-[1.5] h-11 rounded-2xl bg-gradient-to-r from-blue-600 to-cyan-500 text-white text-sm font-display font-bold shadow-md hover:opacity-95 active:scale-95 transition-all"
             >
               Confirm
             </button>

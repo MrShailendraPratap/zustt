@@ -30,7 +30,7 @@ import {
 } from "@/lib/mock-data";
 import { realtimeAdapter, type RealtimeEvent } from "@/lib/realtime";
 
-const STORAGE_KEY = "zustt_state_v2";
+const STORAGE_KEY = "zustt_state_v3";
 
 type Action =
   | { type: "HYDRATE"; payload: PersistedState }
@@ -54,7 +54,9 @@ type Action =
   | { type: "SET_USER_SPEAKING"; payload: { roomId: string; userId: string; isSpeaking: boolean } }
   | { type: "SET_SEATS_REMOTE"; payload: { roomId: string; seats: Room["seats"] } }
   | { type: "UPDATE_AUDIO"; payload: Partial<AudioSettings> }
-  | { type: "DISMISS_BANNER"; payload: { roomId: string } };
+  | { type: "DISMISS_BANNER"; payload: { roomId: string } }
+  | { type: "ADD_COINS"; payload: { amount: number } }
+  | { type: "SET_COLOR_THEME"; payload: { theme: "light" | "dark" } };
 
 function updateRoomById(
   rooms: Room[],
@@ -436,6 +438,18 @@ function appReducer(state: PersistedState, action: Action): PersistedState {
       };
     }
 
+    case "ADD_COINS":
+      return {
+        ...state,
+        coins: Math.max(0, state.coins + action.payload.amount),
+      };
+
+    case "SET_COLOR_THEME":
+      return {
+        ...state,
+        colorTheme: action.payload.theme,
+      };
+
     default:
       return state;
   }
@@ -473,6 +487,8 @@ interface AppContextValue {
   toggleSeatLock: (roomId: string, seatIndex: number) => void;
   updateAudio: (patch: Partial<AudioSettings>) => void;
   dismissBanner: (roomId: string) => void;
+  addCoins: (amount: number, reason?: string) => void;
+  toggleColorTheme: () => void;
   handleRealtimeEvent: (event: RealtimeEvent) => void;
 }
 
@@ -850,6 +866,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     dispatch({ type: "DISMISS_BANNER", payload: { roomId } });
   }, []);
 
+  // Sync light/dark class on <html> and persist fast-boot key
+  useEffect(() => {
+    if (!hydrated) return;
+    const root = document.documentElement;
+    if (state.colorTheme === "dark") {
+      root.classList.remove("light");
+      root.classList.add("dark");
+    } else {
+      root.classList.remove("dark");
+      root.classList.add("light");
+    }
+    try {
+      window.localStorage.setItem("zustt_color_theme", state.colorTheme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [state.colorTheme, hydrated]);
+
+  const addCoins = useCallback(
+    (amount: number, reason?: string) => {
+      dispatch({ type: "ADD_COINS", payload: { amount } });
+      showToast(reason ? `${reason} (+${amount} coins)` : `+${amount} bonus coins claimed!`, "success");
+    },
+    [showToast]
+  );
+
+  const toggleColorTheme = useCallback(() => {
+    const next = state.colorTheme === "dark" ? "light" : "dark";
+    dispatch({ type: "SET_COLOR_THEME", payload: { theme: next } });
+  }, [state.colorTheme]);
+
   const handleRealtimeEvent = useCallback((event: RealtimeEvent) => {
     switch (event.type) {
       case "chat:message":
@@ -910,6 +957,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       toggleSeatLock,
       updateAudio,
       dismissBanner,
+      addCoins,
+      toggleColorTheme,
       handleRealtimeEvent,
     }),
     [
@@ -936,6 +985,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       toggleSeatLock,
       updateAudio,
       dismissBanner,
+      addCoins,
+      toggleColorTheme,
       handleRealtimeEvent,
     ]
   );

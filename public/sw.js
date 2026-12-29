@@ -1,4 +1,4 @@
-const CACHE_NAME = "zustt-pwa-v3";
+const CACHE_NAME = "zustt-pwa-v4";
 const PRECACHE_URLS = [
   "/",
   "/manifest.json",

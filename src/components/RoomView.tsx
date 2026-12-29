@@ -58,6 +58,7 @@ export function RoomView() {
     toggleSeatLock,
     updateAudio,
     dismissBanner,
+    toggleColorTheme,
     handleRealtimeEvent,
   } = useApp();
 
@@ -98,14 +99,16 @@ export function RoomView() {
 
   if (!hydrated || !room) {
     return (
-      <div className="min-h-screen bg-[#090a0d] flex items-center justify-center p-6">
+      <div className="min-h-screen bg-gradient-to-b from-sky-50 via-white to-slate-50 dark:from-[#0B132B] dark:via-[#0E1730] dark:to-[#090F22] flex items-center justify-center p-6">
         <div className="flex flex-col items-center gap-3.5">
           <img
             src="/icons/zustt-logo.png"
             alt="Zustt"
-            className="w-12 h-12 rounded-xl object-contain animate-pulse"
+            className="w-12 h-12 rounded-xl object-contain animate-pulse shadow-md"
           />
-          <p className="text-sm text-[#a8a399]">Entering room...</p>
+          <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
+            Entering room...
+          </p>
         </div>
       </div>
     );
@@ -119,6 +122,7 @@ export function RoomView() {
 
   const bannerDismissed = state.dismissedBannerRoomIds.includes(room.id);
   const themeClass = THEME_CLASS[room.settings.theme] ?? "room-theme-brief";
+  const isDark = state.colorTheme === "dark";
 
   const handleCopyRoomId = async () => {
     try {
@@ -132,45 +136,45 @@ export function RoomView() {
   };
 
   return (
-    <div className={`min-h-screen lg:h-screen lg:overflow-hidden flex flex-col text-[#f5f7fb] transition-colors duration-500 ${themeClass}`}>
+    <div className={`min-h-screen lg:h-screen lg:overflow-hidden flex flex-col text-slate-900 dark:text-slate-100 transition-colors duration-300 ${themeClass}`}>
       {/* Top Room Header Bar */}
-      <header className="sticky top-0 z-40 h-15 sm:h-16 px-3 sm:px-5 bg-[#090a0d]/82 backdrop-blur-xl border-b border-[rgba(212,175,106,0.16)] flex items-center justify-between gap-2 shrink-0">
+      <header className="sticky top-0 z-40 h-15 sm:h-16 px-3 sm:px-5 bg-white/85 dark:bg-[#0B132B]/85 backdrop-blur-xl border-b border-slate-200/70 dark:border-white/10 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           <button
             type="button"
             onClick={() => router.push("/")}
             aria-label="Back to lobby"
-            className="w-9 h-9 rounded-full bg-[#111319]/90 hover:bg-[#1a1d26] border border-[rgba(212,175,106,0.2)] flex items-center justify-center text-[#d9d4c9] hover:text-[#e8c98e] shrink-0 transition-colors"
+            className="w-9 h-9 rounded-full bg-slate-100 dark:bg-white/10 hover:bg-slate-200 dark:hover:bg-white/20 border border-slate-200 dark:border-white/10 flex items-center justify-center text-slate-700 dark:text-white shrink-0 transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
 
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 min-w-0">
-              <h1 className="font-editorial text-base sm:text-lg font-medium text-[#f6f3ec] truncate">
+              <h1 className="font-display text-base sm:text-lg font-bold text-slate-900 dark:text-white truncate">
                 {room.settings.title}
               </h1>
               {room.settings.hasPassword && (
-                <Lock className="w-3.5 h-3.5 text-[#d4af6a] shrink-0" />
+                <Lock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
               )}
             </div>
             <div className="flex items-center gap-2 mt-0.5">
               <button
                 type="button"
                 onClick={handleCopyRoomId}
-                className="inline-flex items-center gap-1 text-[11px] font-mono text-[#a8a399] hover:text-[#e8c98e] transition-colors"
+                className="inline-flex items-center gap-1 text-[11px] font-mono text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-cyan-400 transition-colors"
               >
                 Video ID: {room.id}
                 {copiedId ? (
-                  <Check className="w-3 h-3 text-[#2dd4ff]" />
+                  <Check className="w-3 h-3 text-emerald-500" />
                 ) : (
                   <Copy className="w-2.5 h-2.5" />
                 )}
               </button>
-              <span className="hidden sm:inline-block px-1.5 py-0.5 rounded-full bg-[#2dd4ff]/12 text-[#2dd4ff] text-[10px] font-semibold">
+              <span className="hidden sm:inline-block px-2 py-0.5 rounded-full bg-sky-100 dark:bg-cyan-500/15 text-blue-700 dark:text-cyan-300 text-[10px] font-bold">
                 {room.settings.mode}
               </span>
-              <span className="hidden sm:inline-block px-1.5 py-0.5 rounded-full bg-[#d4af6a]/14 text-[#e8c98e] text-[10px] font-semibold">
+              <span className="hidden sm:inline-block px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-bold">
                 {room.settings.tag}
               </span>
             </div>
@@ -181,18 +185,27 @@ export function RoomView() {
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <span
             title="Online members"
-            className="inline-flex items-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-full bg-[#171921]/90 border border-[#242733] text-xs font-semibold text-white tabular-nums"
+            className="inline-flex items-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-full bg-slate-100 dark:bg-white/10 border border-slate-200 dark:border-white/10 text-xs font-bold text-slate-800 dark:text-white tabular-nums"
           >
-            <span className="w-1.5 h-1.5 rounded-full bg-[#00c8ff] animate-pulse" />
-            <Users className="w-3.5 h-3.5 text-[#9ca3b5]" />
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+            <Users className="w-3.5 h-3.5 text-slate-500 dark:text-slate-300" />
             {room.viewerCount}
           </span>
 
           <button
             type="button"
+            onClick={toggleColorTheme}
+            aria-label="Toggle Light/Dark Theme"
+            className="w-9 h-9 rounded-full bg-slate-100 dark:bg-white/10 border border-slate-200 dark:border-white/10 flex items-center justify-center text-base hover:scale-105 active:scale-95 transition"
+          >
+            <span>{isDark ? "☀️" : "🌙"}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setShareOpen(true)}
             aria-label="Invite friends"
-            className="hidden sm:flex items-center justify-center w-9 h-9 rounded-full bg-[#171921]/90 hover:bg-[#1e212b] border border-[#242733] text-[#9ca3b5] hover:text-[#00c8ff] transition-colors"
+            className="hidden sm:flex items-center justify-center w-9 h-9 rounded-full bg-slate-100 dark:bg-white/10 hover:bg-slate-200 dark:hover:bg-white/20 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 transition-colors"
           >
             <UserPlus className="w-4 h-4" />
           </button>
@@ -201,7 +214,7 @@ export function RoomView() {
             type="button"
             onClick={() => setVolumeOpen(true)}
             aria-label="Volume controls"
-            className="hidden sm:flex items-center justify-center w-9 h-9 rounded-full bg-[#171921]/90 hover:bg-[#1e212b] border border-[#242733] text-[#9ca3b5] hover:text-[#e5b869] transition-colors"
+            className="hidden sm:flex items-center justify-center w-9 h-9 rounded-full bg-slate-100 dark:bg-white/10 hover:bg-slate-200 dark:hover:bg-white/20 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 transition-colors"
           >
             <Volume2 className="w-4 h-4" />
           </button>
@@ -210,7 +223,7 @@ export function RoomView() {
             type="button"
             onClick={() => setDrawerOpen(true)}
             aria-label="Open room function drawer"
-            className="w-9 h-9 rounded-full bg-[#171921]/90 hover:bg-[#1e212b] border border-[#242733] flex items-center justify-center text-white transition-colors"
+            className="w-9 h-9 rounded-full bg-slate-100 dark:bg-white/10 hover:bg-slate-200 dark:hover:bg-white/20 border border-slate-200 dark:border-white/10 flex items-center justify-center text-slate-800 dark:text-white transition-colors"
           >
             <MoreHorizontal className="w-4.5 h-4.5" />
           </button>
