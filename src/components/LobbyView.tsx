@@ -251,9 +251,16 @@ export function LobbyView() {
       {/* Subtle Editorial Footer */}
       <footer className="mt-8 border-t border-[rgba(212,175,106,0.14)] bg-[#090a0d]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#8a867e]">
-          <p className="font-editorial text-sm text-[#d4af6a]">
-            Zus<span className="italic text-[#e8c98e]">tt</span>
-          </p>
+          <div className="flex items-center gap-2">
+            <img
+              src="/icons/zustt-logo.png"
+              alt="Zustt logo"
+              className="w-6 h-6 rounded-md object-contain shrink-0"
+            />
+            <p className="font-editorial text-sm text-[#d4af6a]">
+              Zus<span className="italic text-[#e8c98e]">tt</span>
+            </p>
+          </div>
           <p>Obsidian Video &amp; Voice Watch-Party Lounge · Synced YouTube Screening</p>
         </div>
       </footer>

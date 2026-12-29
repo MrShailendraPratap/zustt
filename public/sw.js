@@ -1,9 +1,11 @@
-const CACHE_NAME = "zustt-pwa-v2";
+const CACHE_NAME = "zustt-pwa-v3";
 const PRECACHE_URLS = [
   "/",
   "/manifest.json",
+  "/icons/zustt-logo.png",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
+  "/icons/apple-touch-icon.png",
 ];
 
 self.addEventListener("install", (event) => {

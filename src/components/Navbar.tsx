@@ -16,33 +16,6 @@ interface NavbarProps {
 const LOBBY_TABS: LobbyTab[] = ["Related", "All", "Popular"];
 const RELATED_SUB_TABS: RelatedSubTab[] = ["Recents", "I joined", "Following"];
 
-function ZusttCrest() {
-  return (
-    <svg
-      width="24"
-      height="24"
-      viewBox="0 0 24 24"
-      fill="none"
-      aria-hidden="true"
-      className="shrink-0"
-    >
-      <path
-        d="M12 2L20.5 12L12 22L3.5 12L12 2Z"
-        stroke="#d4af6a"
-        strokeWidth="1.25"
-        fill="rgba(212, 175, 106, 0.08)"
-      />
-      <path
-        d="M12 6.5L16.2 12L12 17.5L7.8 12L12 6.5Z"
-        stroke="#e8c98e"
-        strokeWidth="1"
-        fill="rgba(232, 201, 142, 0.16)"
-      />
-      <circle cx="12" cy="12" r="1.4" fill="#d4af6a" />
-    </svg>
-  );
-}
-
 export function Navbar({
   lobbyTab,
   relatedSubTab,
@@ -54,7 +27,7 @@ export function Navbar({
   return (
     <header className="sticky top-0 z-40 bg-[#090a0d]/85 backdrop-blur-md border-b border-[rgba(212,175,106,0.16)]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 sm:h-[70px] flex items-center justify-between gap-3">
-        {/* Left: Classic Serif Brand Mark + Minimal Antique-Gold Crest */}
+        {/* Left: Brand Logo + Classic Serif Wordmark */}
         <a
           href="#"
           onClick={(e) => {
@@ -63,7 +36,11 @@ export function Navbar({
           }}
           className="flex items-center gap-2.5 shrink-0 group focus:outline-none"
         >
-          <ZusttCrest />
+          <img
+            src="/icons/zustt-logo.png"
+            alt="Zustt logo"
+            className="w-8 h-8 sm:w-9 sm:h-9 rounded-[9px] object-contain shrink-0 shadow-[0_2px_12px_rgba(45,212,255,0.18)] transition-transform duration-200 group-hover:scale-105"
+          />
           <span className="font-editorial text-xl sm:text-[22px] tracking-tight text-[#f6f3ec] leading-none">
             Zus<span className="italic text-[#e8c98e]">tt</span>
           </span>
