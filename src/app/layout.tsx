@@ -1,5 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { AppProvider } from "@/context/AppContext";
+import { AuthProvider } from "@/context/AuthContext";
+import { AuthModal } from "@/components/AuthModal";
 import { ToastStack } from "@/components/ToastStack";
 import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
 import "./globals.css";
@@ -69,9 +71,12 @@ export default function RootLayout({
       </head>
       <body className="min-h-full bg-gradient-to-br from-sky-50 via-white to-indigo-50/60 dark:from-[#060B19] dark:via-[#0B132B] dark:to-[#070D20] text-slate-900 dark:text-slate-100 font-sans transition-colors duration-300 selection:bg-cyan-400/30">
         <AppProvider>
-          <ServiceWorkerRegister />
-          {children}
-          <ToastStack />
+          <AuthProvider>
+            <ServiceWorkerRegister />
+            {children}
+            <AuthModal />
+            <ToastStack />
+          </AuthProvider>
         </AppProvider>
       </body>
     </html>

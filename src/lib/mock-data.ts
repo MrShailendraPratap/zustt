@@ -667,4 +667,11 @@ export const INITIAL_PERSISTED_STATE: PersistedState = {
   dismissedBannerRoomIds: [],
   coins: 65,
   colorTheme: "light",
+  welcomeBonusClaimed: false,
+  dailyTasks: {
+    openDashboard: true,
+    checkRanking: true,
+    joinVideoRoom: false,
+  },
+  studyStreak: 7,
 };

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Search,
@@ -13,10 +13,14 @@ import {
   Compass,
   User,
   Play,
+  LogIn,
+  LogOut,
 } from "lucide-react";
 import { useApp } from "@/context/AppContext";
+import { useAuth } from "@/context/AuthContext";
 import type { CategoryFilter, Room, RoomMode } from "@/types/room";
 import { Avatar } from "@/components/Avatar";
+import { SyncStatusBadge } from "@/components/SyncStatusBadge";
 import { CreateRoomModal } from "@/components/CreateRoomModal";
 import { SearchModal } from "@/components/SearchModal";
 import { PinPromptModal } from "@/components/PinPromptModal";
@@ -60,22 +64,65 @@ export function LobbyView() {
     hydrated,
     addCoins,
     toggleColorTheme,
+    setWelcomeBonusClaimed,
+    setDailyTask,
     unlockRoom,
     showToast,
   } = useApp();
+  const { user, syncStatus, syncError, openAuthModal, logOut } = useAuth();
 
   const [activeTab, setActiveTab] = useState<ShellTab>("zustt");
   const [category, setCategory] = useState<CategoryFilter>("All");
   const [searchQuery, setSearchQuery] = useState("");
   const [welcomeVisible, setWelcomeVisible] = useState(true);
-  const [starterClaimed, setStarterClaimed] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [modal, setModal] = useState<AppModalState | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [createInitialMode, setCreateInitialMode] = useState<RoomMode>("Video");
   const [searchOpen, setSearchOpen] = useState(false);
   const [pendingPinRoom, setPendingPinRoom] = useState<Room | null>(null);
 
+  const mobileProfileMenuRef = useRef<HTMLDivElement>(null);
+  const desktopProfileMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!profileMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        mobileProfileMenuRef.current?.contains(target) ||
+        desktopProfileMenuRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setProfileMenuOpen(false);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [profileMenuOpen]);
+
   const isDark = state.colorTheme === "dark";
+
+  const accountName = useMemo(() => {
+    if (user?.displayName?.trim()) return user.displayName.trim();
+    if (user?.email) return user.email.split("@")[0];
+    return state.currentUser.name;
+  }, [user, state.currentUser.name]);
+
+  const accountInitials = useMemo(() => {
+    if (user) {
+      const src = user.displayName?.trim() || user.email || "Z";
+      const parts = src.split(/[\s._-]+/).filter(Boolean);
+      if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+      return src.slice(0, 2).toUpperCase();
+    }
+    return state.currentUser.initials;
+  }, [user, state.currentUser.initials]);
+
+  const completedTasksCount =
+    Number(state.dailyTasks.openDashboard) +
+    Number(state.dailyTasks.checkRanking) +
+    Number(state.dailyTasks.joinVideoRoom);
 
   const filteredRooms = useMemo(() => {
     let base = state.rooms;
@@ -147,20 +194,21 @@ export function LobbyView() {
   };
 
   const openWelcomeModal = () => {
+    const claimed = state.welcomeBonusClaimed;
     setModal({
       title: "Welcome To Zustt room",
-      desc: starterClaimed
+      desc: claimed
         ? "You have already claimed your +100 starter coins. Enjoy studying!"
         : "Welcome aboard! Claim your +100 starter coins to jumpstart your study streak.",
       emoji: "🎁",
       gradient: "linear-gradient(135deg,#06b6d4,#2563eb)",
-      primaryLabel: starterClaimed ? "Close" : "Claim +100 Coins",
+      primaryLabel: claimed ? "Close" : "Claim +100 Coins",
       onPrimary: () => {
-        if (starterClaimed) {
+        if (claimed) {
           closeModal();
           return;
         }
-        setStarterClaimed(true);
+        setWelcomeBonusClaimed(true);
         setWelcomeVisible(false);
         addCoins(100, "Starter gift claimed");
         openInfoModal(
@@ -209,7 +257,12 @@ export function LobbyView() {
       badge: `${room.viewerCount} Online`,
       primaryLabel: "Enter Room",
       onPrimary: () => {
-        addCoins(20, "Joined room bonus");
+        if (!state.dailyTasks.joinVideoRoom) {
+          setDailyTask("joinVideoRoom", true);
+          addCoins(50, "Joined room task bonus");
+        } else {
+          addCoins(20, "Joined room bonus");
+        }
         handleEnterRoom(room);
       },
     });
@@ -324,8 +377,49 @@ export function LobbyView() {
           </nav>
         </div>
 
-        {/* Bottom Theme Switch */}
-        <div className="pt-4 border-t border-slate-200/70 dark:border-white/10">
+        {/* Bottom Account Sync & Theme Switch */}
+        <div className="pt-3 border-t border-slate-200/70 dark:border-white/10 space-y-2.5">
+          <div className="rounded-2xl bg-slate-50 dark:bg-white/5 border border-slate-200/70 dark:border-white/10 p-2.5 space-y-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-8 h-8 rounded-full bg-[#0B1942] dark:bg-cyan-500 text-white dark:text-slate-950 text-[11px] font-bold flex items-center justify-center shrink-0">
+                {accountInitials}
+              </span>
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <p className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                  {user ? accountName : "Guest Mode"}
+                </p>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <SyncStatusBadge status={syncStatus} compact className="shrink-0" />
+                  {user?.email && (
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                      {user.email}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {user ? (
+              <button
+                type="button"
+                onClick={logOut}
+                className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-xl bg-white dark:bg-white/10 hover:bg-rose-50 dark:hover:bg-rose-500/20 border border-slate-200/80 dark:border-white/10 text-[11px] font-bold text-slate-700 dark:text-slate-200 hover:text-rose-600 dark:hover:text-rose-300 transition"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Sign Out</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => openAuthModal("signin")}
+                className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 text-white text-[11px] font-bold shadow-sm hover:opacity-95 active:scale-[0.99] transition"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                <span>Sign In</span>
+              </button>
+            )}
+          </div>
+
           <button
             type="button"
             onClick={toggleColorTheme}
@@ -352,19 +446,100 @@ export function LobbyView() {
         <header className="lg:hidden sticky top-0 z-30 backdrop-blur-md bg-white/88 dark:bg-[#0B132B]/88 border-b border-slate-200/60 dark:border-white/10 px-3 py-2.5">
           <div className="flex items-center justify-between gap-2 max-w-md mx-auto">
             <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => switchTab("me")}
-                aria-label="Open profile"
-                className="relative shrink-0"
-              >
-                <img
-                  src="/images/avatar-ranking.jpg"
-                  alt={state.currentUser.name}
-                  className="w-10 h-10 rounded-full object-cover ring-2 ring-cyan-400 shadow-sm bg-white"
-                />
-                <span className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-emerald-400 border-2 border-white dark:border-[#0B132B]" />
-              </button>
+              <div ref={mobileProfileMenuRef} className="relative shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setProfileMenuOpen((prev) => !prev)}
+                  aria-label="Open account menu"
+                  aria-expanded={profileMenuOpen}
+                  className="relative shrink-0 focus:outline-none"
+                >
+                  <img
+                    src="/images/avatar-ranking.jpg"
+                    alt={accountName}
+                    className="w-10 h-10 rounded-full object-cover ring-2 ring-cyan-400 shadow-sm bg-white"
+                  />
+                  <span
+                    className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-white dark:border-[#0B132B] ${
+                      syncStatus === "syncing"
+                        ? "bg-sky-400"
+                        : syncStatus === "error"
+                        ? "bg-rose-500"
+                        : "bg-emerald-400"
+                    }`}
+                  />
+                </button>
+
+                {profileMenuOpen && (
+                  <div className="absolute left-0 top-12 w-60 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/15 shadow-xl p-3 space-y-2.5 z-50">
+                    <div className="flex items-center gap-2.5 pb-2 border-b border-slate-100 dark:border-white/10">
+                      <span className="w-8 h-8 rounded-full bg-[#0B1942] dark:bg-cyan-500 text-white dark:text-slate-950 text-xs font-bold flex items-center justify-center shrink-0">
+                        {accountInitials}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                          {user ? accountName : "Guest Mode"}
+                        </p>
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                          {user?.email ?? "Sign in to sync across devices"}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                        Cloud Sync
+                      </span>
+                      <SyncStatusBadge status={syncStatus} compact />
+                    </div>
+                    {syncError && (
+                      <p className="text-[10px] text-rose-600 dark:text-rose-300 truncate" title={syncError}>
+                        {syncError}
+                      </p>
+                    )}
+
+                    <div className="space-y-1.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProfileMenuOpen(false);
+                          switchTab("me");
+                        }}
+                        className="w-full flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-100 dark:bg-white/5 hover:bg-slate-200/70 dark:hover:bg-white/10 text-xs font-semibold text-slate-700 dark:text-slate-200 transition"
+                      >
+                        <User className="w-3.5 h-3.5" />
+                        <span>View Profile</span>
+                      </button>
+
+                      {user ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfileMenuOpen(false);
+                            void logOut();
+                          }}
+                          className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100 dark:hover:bg-rose-500/25 text-xs font-bold text-rose-700 dark:text-rose-300 transition"
+                        >
+                          <LogOut className="w-3.5 h-3.5" />
+                          <span>Sign Out</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfileMenuOpen(false);
+                            openAuthModal("signin");
+                          }}
+                          className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 text-xs font-bold text-white shadow-sm hover:opacity-95 transition"
+                        >
+                          <LogIn className="w-3.5 h-3.5" />
+                          <span>Sign In</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
 
               <button
                 type="button"
@@ -423,7 +598,7 @@ export function LobbyView() {
                 type="button"
                 onClick={toggleColorTheme}
                 aria-label="Toggle Light/Dark Theme"
-                className="w-9 h-9 rounded-full bg-slate-100 dark:bg-white/10 border border-slate-200 dark:border-white/10 flex items-center justify-center text-lg active:scale-95 transition"
+                className="w-9 h-9 rounded-full bg-slate-100 dark:bg-white/10 border border-slate-200 dark:border-white/10 flex items-center justify-center text-lg active:scale-95 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
               >
                 <span>{isDark ? "☀️" : "🌙"}</span>
               </button>
@@ -431,7 +606,7 @@ export function LobbyView() {
           </div>
         </header>
 
-        {/* Desktop Sticky Top Header Bar (lg+) — Search, Coin Pill, Profile Pill */}
+        {/* Desktop Sticky Top Header Bar (lg+) — Search, Coin Pill, Profile Pill Dropdown */}
         <header className="hidden lg:flex sticky top-0 z-30 h-[72px] backdrop-blur-xl bg-white/82 dark:bg-[#0B132B]/82 border-b border-slate-200/70 dark:border-white/10 px-6 lg:px-8 items-center justify-between gap-4">
           <form
             onSubmit={(e) => {
@@ -472,22 +647,101 @@ export function LobbyView() {
               </span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => switchTab("me")}
-              className="flex items-center gap-2.5 pl-1.5 pr-3.5 py-1 rounded-full bg-white dark:bg-white/5 border border-slate-200/80 dark:border-white/10 shadow-sm hover:border-sky-300 dark:hover:border-cyan-400/40 transition"
-            >
-              <Avatar
-                initials={state.currentUser.initials}
-                color="#0B1942"
-                ringColor="#22d3ee"
-                size="xs"
-                className="!w-8 !h-8 !text-xs"
-              />
-              <span className="text-sm font-semibold text-slate-700 dark:text-slate-200 max-w-[120px] truncate">
-                {state.currentUser.name}
-              </span>
-            </button>
+            <div ref={desktopProfileMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setProfileMenuOpen((prev) => !prev)}
+                aria-expanded={profileMenuOpen}
+                aria-label="Open account menu"
+                className="flex items-center gap-2.5 pl-1.5 pr-3 py-1 rounded-full bg-white dark:bg-white/5 border border-slate-200/80 dark:border-white/10 shadow-sm hover:border-sky-300 dark:hover:border-cyan-400/40 transition"
+              >
+                <Avatar
+                  initials={accountInitials}
+                  color="#0B1942"
+                  ringColor="#22d3ee"
+                  size="xs"
+                  className="!w-8 !h-8 !text-xs"
+                />
+                <span className="text-sm font-semibold text-slate-700 dark:text-slate-200 max-w-[120px] truncate">
+                  {accountName}
+                </span>
+                <SyncStatusBadge status={syncStatus} compact />
+              </button>
+
+              {profileMenuOpen && (
+                <div className="absolute right-0 top-12 w-64 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/15 shadow-xl p-3.5 space-y-3 z-50">
+                  <div className="flex items-center gap-2.5 pb-2.5 border-b border-slate-100 dark:border-white/10">
+                    <Avatar
+                      initials={accountInitials}
+                      color="#0B1942"
+                      ringColor="#22d3ee"
+                      size="xs"
+                      className="!w-9 !h-9 !text-xs shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                        {user ? accountName : "Guest Mode"}
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        {user?.email ?? "Sign in to sync across devices"}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      Sync Status
+                    </span>
+                    <SyncStatusBadge status={syncStatus} compact />
+                  </div>
+                  {syncError && (
+                    <p className="text-[11px] text-rose-600 dark:text-rose-300 truncate" title={syncError}>
+                      {syncError}
+                    </p>
+                  )}
+
+                  <div className="space-y-1.5 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        switchTab("me");
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-100 dark:bg-white/5 hover:bg-slate-200/70 dark:hover:bg-white/10 text-xs font-semibold text-slate-700 dark:text-slate-200 transition"
+                    >
+                      <User className="w-3.5 h-3.5" />
+                      <span>View Profile (Me)</span>
+                    </button>
+
+                    {user ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProfileMenuOpen(false);
+                          void logOut();
+                        }}
+                        className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100 dark:hover:bg-rose-500/25 text-xs font-bold text-rose-700 dark:text-rose-300 transition"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        <span>Sign Out</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProfileMenuOpen(false);
+                          openAuthModal("signin");
+                        }}
+                        className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 text-xs font-bold text-white shadow-sm hover:opacity-95 transition"
+                      >
+                        <LogIn className="w-3.5 h-3.5" />
+                        <span>Sign In / Create Account</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 
@@ -497,7 +751,7 @@ export function LobbyView() {
           {activeTab === "zustt" && (
             <section className="space-y-6">
               {/* Dismissible Welcome Popup Banner — Desktop Top (lg+) */}
-              {welcomeVisible && (
+              {welcomeVisible && !state.welcomeBonusClaimed && (
                 <div className="hidden lg:flex relative overflow-hidden rounded-3xl bg-gradient-to-r from-cyan-400 via-sky-500 to-blue-600 text-white p-5 shadow-[0_12px_32px_-4px_rgba(56,189,248,0.35)] items-center justify-between gap-4 border border-white/30">
                   <button
                     type="button"
@@ -1105,7 +1359,7 @@ export function LobbyView() {
             <section className="space-y-6">
               <div className="rounded-3xl p-6 sm:p-8 bg-gradient-to-br from-[#0B1942] via-blue-700 to-cyan-500 text-white shadow-[0_10px_25px_-5px_rgba(15,23,42,0.16)] flex flex-col sm:flex-row items-center gap-6">
                 <Avatar
-                  initials={state.currentUser.initials}
+                  initials={accountInitials}
                   color="#2563eb"
                   ringColor="rgba(255,255,255,0.65)"
                   size="xl"
@@ -1113,11 +1367,12 @@ export function LobbyView() {
                 />
                 <div className="text-center sm:text-left">
                   <h2 className="font-display text-2xl sm:text-3xl font-bold">
-                    {state.currentUser.name}
+                    {accountName}
                   </h2>
                   <p className="text-sm text-white/85 mt-1">
-                    ID: {state.currentUser.id} • Level {state.currentUser.level} Focus
-                    Scholar
+                    {user?.email
+                      ? `${user.email} • Level ${state.currentUser.level}`
+                      : `ID: ${state.currentUser.id} • Level ${state.currentUser.level} Focus Scholar`}
                   </p>
                   <div className="flex flex-wrap justify-center sm:justify-start gap-2.5 mt-3 text-xs font-semibold">
                     <span className="bg-white/20 backdrop-blur px-3 py-1 rounded-full">
@@ -1127,7 +1382,7 @@ export function LobbyView() {
                       34h Focused
                     </span>
                     <span className="bg-amber-300/25 border border-amber-200/40 px-3 py-1 rounded-full">
-                      7 Day Streak 🔥
+                      {state.studyStreak} Day Streak 🔥
                     </span>
                   </div>
                 </div>
@@ -1205,21 +1460,53 @@ export function LobbyView() {
               Daily Tasks
             </h3>
             <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
-              2/3 Done
+              {completedTasksCount}/3 Done
             </span>
           </div>
           <ul className="space-y-2.5 text-sm">
-            <li className="flex items-center gap-2.5 text-slate-400 line-through">
-              <span className="w-5 h-5 rounded-lg bg-emerald-500 text-white flex items-center justify-center text-xs shrink-0">
-                ✓
-              </span>
-              <span>Open Zustt dashboard</span>
+            <li>
+              <button
+                type="button"
+                onClick={() =>
+                  setDailyTask("openDashboard", !state.dailyTasks.openDashboard)
+                }
+                className={`w-full text-left flex items-center gap-2.5 transition ${
+                  state.dailyTasks.openDashboard
+                    ? "text-slate-400 line-through"
+                    : "text-slate-700 dark:text-slate-200 hover:text-blue-600 dark:hover:text-cyan-400"
+                }`}
+              >
+                {state.dailyTasks.openDashboard ? (
+                  <span className="w-5 h-5 rounded-lg bg-emerald-500 text-white flex items-center justify-center text-xs shrink-0">
+                    ✓
+                  </span>
+                ) : (
+                  <span className="w-5 h-5 rounded-lg border-2 border-slate-300 dark:border-slate-500 shrink-0" />
+                )}
+                <span>Open Zustt dashboard</span>
+              </button>
             </li>
-            <li className="flex items-center gap-2.5 text-slate-400 line-through">
-              <span className="w-5 h-5 rounded-lg bg-emerald-500 text-white flex items-center justify-center text-xs shrink-0">
-                ✓
-              </span>
-              <span>Check global ranking</span>
+            <li>
+              <button
+                type="button"
+                onClick={() =>
+                  setDailyTask("checkRanking", !state.dailyTasks.checkRanking)
+                }
+                className={`w-full text-left flex items-center gap-2.5 transition ${
+                  state.dailyTasks.checkRanking
+                    ? "text-slate-400 line-through"
+                    : "text-slate-700 dark:text-slate-200 hover:text-blue-600 dark:hover:text-cyan-400"
+                }`}
+              >
+                {state.dailyTasks.checkRanking ? (
+                  <span className="w-5 h-5 rounded-lg bg-emerald-500 text-white flex items-center justify-center text-xs shrink-0">
+                    ✓
+                  </span>
+                ) : (
+                  <span className="w-5 h-5 rounded-lg border-2 border-slate-300 dark:border-slate-500 shrink-0" />
+                )}
+                <span>Check global ranking</span>
+              </button>
             </li>
             <li>
               <button
@@ -1229,9 +1516,19 @@ export function LobbyView() {
                     ? openRoomModal(featuredVideoRoom, 4)
                     : handleOpenCreate("Video")
                 }
-                className="w-full text-left flex items-center gap-2.5 text-slate-700 dark:text-slate-200 hover:text-blue-600 dark:hover:text-cyan-400 transition"
+                className={`w-full text-left flex items-center gap-2.5 transition ${
+                  state.dailyTasks.joinVideoRoom
+                    ? "text-slate-400 line-through"
+                    : "text-slate-700 dark:text-slate-200 hover:text-blue-600 dark:hover:text-cyan-400"
+                }`}
               >
-                <span className="w-5 h-5 rounded-lg border-2 border-slate-300 dark:border-slate-500 shrink-0" />
+                {state.dailyTasks.joinVideoRoom ? (
+                  <span className="w-5 h-5 rounded-lg bg-emerald-500 text-white flex items-center justify-center text-xs shrink-0">
+                    ✓
+                  </span>
+                ) : (
+                  <span className="w-5 h-5 rounded-lg border-2 border-slate-300 dark:border-slate-500 shrink-0" />
+                )}
                 <span className="font-medium">Join a Video Room (+50)</span>
               </button>
             </li>

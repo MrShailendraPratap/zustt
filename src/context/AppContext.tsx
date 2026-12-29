@@ -56,7 +56,23 @@ type Action =
   | { type: "UPDATE_AUDIO"; payload: Partial<AudioSettings> }
   | { type: "DISMISS_BANNER"; payload: { roomId: string } }
   | { type: "ADD_COINS"; payload: { amount: number } }
-  | { type: "SET_COLOR_THEME"; payload: { theme: "light" | "dark" } };
+  | { type: "SET_COLOR_THEME"; payload: { theme: "light" | "dark" } }
+  | { type: "SET_WELCOME_BONUS_CLAIMED"; payload: { claimed: boolean } }
+  | {
+      type: "SET_DAILY_TASK";
+      payload: { task: keyof PersistedState["dailyTasks"]; done: boolean };
+    }
+  | { type: "SET_STUDY_STREAK"; payload: { streak: number } }
+  | {
+      type: "APPLY_CLOUD_SYNC";
+      payload: {
+        coins: number;
+        welcomeBonusClaimed: boolean;
+        theme: "light" | "dark";
+        dailyTasks: PersistedState["dailyTasks"];
+        studyStreak: number;
+      };
+    };
 
 function updateRoomById(
   rooms: Room[],
@@ -450,6 +466,37 @@ function appReducer(state: PersistedState, action: Action): PersistedState {
         colorTheme: action.payload.theme,
       };
 
+    case "SET_WELCOME_BONUS_CLAIMED":
+      return {
+        ...state,
+        welcomeBonusClaimed: action.payload.claimed,
+      };
+
+    case "SET_DAILY_TASK":
+      return {
+        ...state,
+        dailyTasks: {
+          ...state.dailyTasks,
+          [action.payload.task]: action.payload.done,
+        },
+      };
+
+    case "SET_STUDY_STREAK":
+      return {
+        ...state,
+        studyStreak: Math.max(0, Math.round(action.payload.streak)),
+      };
+
+    case "APPLY_CLOUD_SYNC":
+      return {
+        ...state,
+        coins: action.payload.coins,
+        welcomeBonusClaimed: action.payload.welcomeBonusClaimed,
+        colorTheme: action.payload.theme,
+        dailyTasks: action.payload.dailyTasks,
+        studyStreak: action.payload.studyStreak,
+      };
+
     default:
       return state;
   }
@@ -489,6 +536,16 @@ interface AppContextValue {
   dismissBanner: (roomId: string) => void;
   addCoins: (amount: number, reason?: string) => void;
   toggleColorTheme: () => void;
+  setWelcomeBonusClaimed: (claimed: boolean) => void;
+  setDailyTask: (task: keyof PersistedState["dailyTasks"], done: boolean) => void;
+  setStudyStreak: (streak: number) => void;
+  applyCloudSync: (data: {
+    coins: number;
+    welcomeBonusClaimed: boolean;
+    theme: "light" | "dark";
+    dailyTasks: PersistedState["dailyTasks"];
+    studyStreak: number;
+  }) => void;
   handleRealtimeEvent: (event: RealtimeEvent) => void;
 }
 
@@ -515,6 +572,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 ...INITIAL_PERSISTED_STATE.audio,
                 ...(parsed.audio ?? {}),
               },
+              dailyTasks: {
+                ...INITIAL_PERSISTED_STATE.dailyTasks,
+                ...(parsed.dailyTasks ?? {}),
+              },
+              welcomeBonusClaimed:
+                typeof parsed.welcomeBonusClaimed === "boolean"
+                  ? parsed.welcomeBonusClaimed
+                  : INITIAL_PERSISTED_STATE.welcomeBonusClaimed,
+              studyStreak:
+                typeof parsed.studyStreak === "number"
+                  ? parsed.studyStreak
+                  : INITIAL_PERSISTED_STATE.studyStreak,
             },
           });
         }
@@ -897,6 +966,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     dispatch({ type: "SET_COLOR_THEME", payload: { theme: next } });
   }, [state.colorTheme]);
 
+  const setWelcomeBonusClaimed = useCallback((claimed: boolean) => {
+    dispatch({ type: "SET_WELCOME_BONUS_CLAIMED", payload: { claimed } });
+  }, []);
+
+  const setDailyTask = useCallback(
+    (task: keyof PersistedState["dailyTasks"], done: boolean) => {
+      dispatch({ type: "SET_DAILY_TASK", payload: { task, done } });
+    },
+    []
+  );
+
+  const setStudyStreak = useCallback((streak: number) => {
+    dispatch({ type: "SET_STUDY_STREAK", payload: { streak } });
+  }, []);
+
+  const applyCloudSync = useCallback(
+    (data: {
+      coins: number;
+      welcomeBonusClaimed: boolean;
+      theme: "light" | "dark";
+      dailyTasks: PersistedState["dailyTasks"];
+      studyStreak: number;
+    }) => {
+      dispatch({ type: "APPLY_CLOUD_SYNC", payload: data });
+    },
+    []
+  );
+
   const handleRealtimeEvent = useCallback((event: RealtimeEvent) => {
     switch (event.type) {
       case "chat:message":
@@ -959,6 +1056,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       dismissBanner,
       addCoins,
       toggleColorTheme,
+      setWelcomeBonusClaimed,
+      setDailyTask,
+      setStudyStreak,
+      applyCloudSync,
       handleRealtimeEvent,
     }),
     [
@@ -987,6 +1088,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       dismissBanner,
       addCoins,
       toggleColorTheme,
+      setWelcomeBonusClaimed,
+      setDailyTask,
+      setStudyStreak,
+      applyCloudSync,
       handleRealtimeEvent,
     ]
   );

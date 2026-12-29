@@ -1,0 +1,83 @@
+{
+  "entities": {
+    "UserSyncState": {
+      "title": "User Cloud Sync State",
+      "description": "Per-user private state synced across devices for signed-in Zustt users.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID (immutable).",
+          "maxLength": 128
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Optional user display name.",
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "description": "Optional user email address (private to owner).",
+          "maxLength": 320
+        },
+        "coins": {
+          "type": "integer",
+          "description": "User coin balance (defaults to 65 for new accounts).",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "welcomeBonusClaimed": {
+          "type": "boolean",
+          "description": "Whether the one-time Welcome To Zustt room bonus has been claimed."
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark"],
+          "description": "Preferred color theme."
+        },
+        "dailyTasks": {
+          "type": "object",
+          "description": "Completion state for daily tasks.",
+          "properties": {
+            "openDashboard": { "type": "boolean" },
+            "checkRanking": { "type": "boolean" },
+            "joinVideoRoom": { "type": "boolean" }
+          },
+          "required": ["openDashboard", "checkRanking", "joinVideoRoom"]
+        },
+        "studyStreak": {
+          "type": "integer",
+          "description": "Current consecutive study streak in days.",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore server timestamp when the user record was created (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore server timestamp when the user record was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "coins",
+        "welcomeBonusClaimed",
+        "theme",
+        "dailyTasks",
+        "studyStreak",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserSyncState",
+      "description": "Private per-user cloud sync document accessible strictly to the owning authenticated user."
+    }
+  }
+}

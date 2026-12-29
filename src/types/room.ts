@@ -129,6 +129,12 @@ export interface AudioSettings {
 
 export type ColorTheme = "light" | "dark";
 
+export interface DailyTasks {
+  openDashboard: boolean;
+  checkRanking: boolean;
+  joinVideoRoom: boolean;
+}
+
 export interface PersistedState {
   currentUser: UserProfile;
   rooms: Room[];
@@ -140,4 +146,7 @@ export interface PersistedState {
   dismissedBannerRoomIds: string[];
   coins: number;
   colorTheme: ColorTheme;
+  welcomeBonusClaimed: boolean;
+  dailyTasks: DailyTasks;
+  studyStreak: number;
 }

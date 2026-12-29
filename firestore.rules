@@ -1,0 +1,126 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// Collection: users (Document ID: Firebase Auth UID)
+//   - uid: string (required, immutable, must match document ID and request.auth.uid, size 1..128)
+//   - displayName: string (optional, size <= 100)
+//   - email: string (optional, valid email or empty string, size <= 320, private to owner)
+//   - coins: int (required, 0..10000000, defaults to 65 for new accounts)
+//   - welcomeBonusClaimed: bool (required)
+//   - theme: string (required, 'light' or 'dark')
+//   - dailyTasks: map (required, exact keys: openDashboard: bool, checkRanking: bool, joinVideoRoom: bool)
+//   - studyStreak: int (required, 0..100000)
+//   - createdAt: timestamp (required, immutable)
+//   - updatedAt: timestamp (required)
+//
+// Access Matrix:
+// - /users/{userId}:
+//   - get: owner only (request.auth.uid == userId)
+//   - list: denied (private per-user documents)
+//   - create: owner only, uid == userId, valid schema/types/bounds
+//   - update: owner only, uid and createdAt immutable, valid schema/types/bounds
+//   - delete: owner only (request.auth.uid == userId)
+// - All other paths: denied by default.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function uidNotModified() {
+      return 'uid' in resource.data
+        && 'uid' in request.resource.data
+        && request.resource.data.uid == resource.data.uid;
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() <= 320
+        && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+[.][a-zA-Z]{2,}$");
+    }
+
+    function isValidDailyTasks(tasks) {
+      return tasks is map
+        && hasRequiredFields(tasks, ['openDashboard', 'checkRanking', 'joinVideoRoom'])
+        && hasOnlyAllowedFields(tasks, ['openDashboard', 'checkRanking', 'joinVideoRoom'])
+        && tasks.openDashboard is bool
+        && tasks.checkRanking is bool
+        && tasks.joinVideoRoom is bool;
+    }
+
+    function isValidUserSync(data) {
+      return hasRequiredFields(data, [
+          'uid',
+          'coins',
+          'welcomeBonusClaimed',
+          'theme',
+          'dailyTasks',
+          'studyStreak',
+          'createdAt',
+          'updatedAt'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'uid',
+          'displayName',
+          'email',
+          'coins',
+          'welcomeBonusClaimed',
+          'theme',
+          'dailyTasks',
+          'studyStreak',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid.size() > 0
+        && data.uid.size() <= 128
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 100))
+        && (!('email' in data) || data.email == '' || isValidEmail(data.email))
+        && data.coins is int
+        && data.coins >= 0
+        && data.coins <= 10000000
+        && data.welcomeBonusClaimed is bool
+        && data.theme is string
+        && (data.theme == 'light' || data.theme == 'dark')
+        && isValidDailyTasks(data.dailyTasks)
+        && data.studyStreak is int
+        && data.studyStreak >= 0
+        && data.studyStreak <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get, delete: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && request.resource.data.uid == userId
+        && isValidUserSync(request.resource.data);
+      allow update: if isOwner(userId)
+        && isValidUserSync(request.resource.data)
+        && uidNotModified()
+        && areImmutableFieldsUnchanged(['uid', 'createdAt']);
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
