@@ -16,7 +16,7 @@ interface NavbarProps {
 const LOBBY_TABS: LobbyTab[] = ["Related", "All", "Popular"];
 const RELATED_SUB_TABS: RelatedSubTab[] = ["Recents", "I joined", "Following"];
 
-function VelvetCrest() {
+function ZusttCrest() {
   return (
     <svg
       width="24"
@@ -63,9 +63,9 @@ export function Navbar({
           }}
           className="flex items-center gap-2.5 shrink-0 group focus:outline-none"
         >
-          <VelvetCrest />
+          <ZusttCrest />
           <span className="font-editorial text-xl sm:text-[22px] tracking-tight text-[#f6f3ec] leading-none">
-            Velvet<span className="italic text-[#e8c98e]">Salon</span>
+            Zus<span className="italic text-[#e8c98e]">tt</span>
           </span>
         </a>
 

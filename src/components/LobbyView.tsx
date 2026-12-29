@@ -252,7 +252,7 @@ export function LobbyView() {
       <footer className="mt-8 border-t border-[rgba(212,175,106,0.14)] bg-[#090a0d]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#8a867e]">
           <p className="font-editorial text-sm text-[#d4af6a]">
-            Velvet<span className="italic text-[#e8c98e]">Salon</span>
+            Zus<span className="italic text-[#e8c98e]">tt</span>
           </p>
           <p>Obsidian Video &amp; Voice Watch-Party Lounge · Synced YouTube Screening</p>
         </div>

@@ -5,14 +5,14 @@ import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "VelvetSalon — Private Video & Voice Watch-Party",
+  title: "Zustt — Private Video & Voice Watch-Party",
   description:
     "An intimate obsidian velvet lounge for synced YouTube screenings, 12-seat voice salons, and live conversation.",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "VelvetSalon",
+    title: "Zustt",
   },
   icons: {
     icon: [

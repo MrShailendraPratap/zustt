@@ -66,7 +66,7 @@ export function ReportModal({ open, onClose, roomId, onShowToast }: ReportModalP
     setEvidence([]);
     setDetails("");
     setSelectedReason("");
-    onShowToast(`Report submitted for Room #${roomId}. Thank you for helping keep VelvetSalon safe.`, "success");
+    onShowToast(`Report submitted for Room #${roomId}. Thank you for helping keep Zustt safe.`, "success");
     onClose();
   };
 

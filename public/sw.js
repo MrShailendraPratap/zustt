@@ -1,4 +1,4 @@
-const CACHE_NAME = "velvetsalon-pwa-v1";
+const CACHE_NAME = "zustt-pwa-v2";
 const PRECACHE_URLS = [
   "/",
   "/manifest.json",

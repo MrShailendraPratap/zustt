@@ -279,7 +279,7 @@ export const INITIAL_ROOMS: Room[] = [
         roomId: "9402817",
         type: "text",
         sender: MOCK_USERS[0],
-        text: "Welcome to VelvetSalon's featured midnight screening. Take any open gold seat to join on voice.",
+        text: "Welcome to Zustt's featured midnight screening. Take any open gold seat to join on voice.",
         timestamp: now - 1000 * 60 * 18,
       },
       {
