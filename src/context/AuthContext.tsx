@@ -30,6 +30,13 @@ import {
   type SyncStatus,
   type UserSyncData,
 } from "@/lib/user-sync";
+import {
+  ensureUserDirectoryProfile,
+  subscribeToChats,
+  updateUsername as updateUsernameInDb,
+  updateUserPresence,
+} from "@/lib/chat";
+import type { PublicUserProfile } from "@/types/chat";
 
 export interface AuthActionResult {
   ok: boolean;
@@ -39,9 +46,11 @@ export interface AuthActionResult {
 
 interface AuthContextValue {
   user: User | null;
+  userProfile: PublicUserProfile | null;
   authReady: boolean;
   syncStatus: SyncStatus;
   syncError: string | null;
+  totalUnread: number;
   authModalOpen: boolean;
   openAuthModal: (mode?: "signin" | "signup") => void;
   closeAuthModal: () => void;
@@ -54,6 +63,7 @@ interface AuthContextValue {
   ) => Promise<AuthActionResult>;
   signInWithGoogle: () => Promise<AuthActionResult>;
   resetPassword: (email: string) => Promise<AuthActionResult>;
+  changeUsername: (desired: string) => Promise<AuthActionResult>;
   logOut: () => Promise<void>;
 }
 
@@ -129,13 +139,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const { state, hydrated, applyCloudSync, showToast } = useApp();
 
   const [user, setUser] = useState<User | null>(null);
+  const [userProfile, setUserProfile] = useState<PublicUserProfile | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>("guest");
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [totalUnread, setTotalUnread] = useState(0);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<"signin" | "signup">("signin");
 
   const hydratedUidRef = useRef<string | null>(null);
+  const userProfileRef = useRef<PublicUserProfile | null>(null);
   const lastSyncedJsonRef = useRef<string>("");
   const latestStateRef = useRef<UserSyncData>({
     coins: state.coins,
@@ -144,6 +157,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     dailyTasks: state.dailyTasks,
     studyStreak: state.studyStreak,
   });
+
+  useEffect(() => {
+    userProfileRef.current = userProfile;
+  }, [userProfile]);
 
   useEffect(() => {
     latestStateRef.current = {
@@ -178,23 +195,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     ]
   );
 
-  // Listen to Firebase Auth state and load/subscribe Firestore user doc
+  // Listen to Firebase Auth state and load/subscribe Firestore user doc + chat unread count
   useEffect(() => {
     if (!hydrated) return;
 
     const auth = getFirebaseAuth();
     let unsubscribeDoc: Unsubscribe | null = null;
+    let unsubscribeChats: Unsubscribe | null = null;
     let cancelled = false;
 
     const unsubscribeAuth = onAuthStateChanged(auth, async (nextUser) => {
       unsubscribeDoc?.();
       unsubscribeDoc = null;
+      unsubscribeChats?.();
+      unsubscribeChats = null;
       setUser(nextUser);
       setAuthReady(true);
 
       if (!nextUser) {
         hydratedUidRef.current = null;
         lastSyncedJsonRef.current = "";
+        setUserProfile(null);
+        setTotalUnread(0);
         setSyncStatus("guest");
         setSyncError(null);
         return;
@@ -212,6 +234,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         hydratedUidRef.current = nextUser.uid;
         applyCloudSync(resolved);
         setSyncStatus("synced");
+
+        // Ensure unique @username & short ID directory entry + mark online
+        ensureUserDirectoryProfile(nextUser)
+          .then((profile) => {
+            if (!cancelled) {
+              setUserProfile(profile);
+            }
+          })
+          .catch(() => {
+            // Non-blocking: retried on next sign-in or profile action
+          });
 
         // Subscribe for live updates from other devices
         unsubscribeDoc = subscribeToUserSync(
@@ -233,6 +266,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             );
           }
         );
+
+        // Live global unread count for sidebar & bottom navbar badges
+        unsubscribeChats = subscribeToChats(
+          nextUser.uid,
+          (chats) => {
+            if (cancelled) return;
+            const sum = chats.reduce(
+              (acc, c) => acc + (c.unreadCounts[nextUser.uid] ?? 0),
+              0
+            );
+            setTotalUnread(sum);
+          },
+          () => {
+            // Ignore transient unread listener error
+          }
+        );
       } catch (err) {
         if (cancelled) return;
         hydratedUidRef.current = null;
@@ -246,9 +295,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
       unsubscribeDoc?.();
+      unsubscribeChats?.();
       unsubscribeAuth();
     };
   }, [hydrated, applyCloudSync]);
+
+  // Presence updates on tab visibility / page hide
+  useEffect(() => {
+    if (!user || !userProfile?.username) return;
+    const uid = user.uid;
+    const username = userProfile.username;
+
+    const handleVisibility = () => {
+      void updateUserPresence(uid, username, document.visibilityState === "visible");
+    };
+    const handlePageHide = () => {
+      void updateUserPresence(uid, username, false);
+    };
+
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("pagehide", handlePageHide);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("pagehide", handlePageHide);
+    };
+  }, [user, userProfile?.username]);
 
   // Automatically save changes to Firestore when signed in
   useEffect(() => {
@@ -373,21 +444,45 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const changeUsername = useCallback(
+    async (desired: string): Promise<AuthActionResult> => {
+      if (!user) {
+        return { ok: false, error: "Please sign in first." };
+      }
+      const current =
+        userProfileRef.current ?? (await ensureUserDirectoryProfile(user));
+      const res = await updateUsernameInDb(user, current, desired);
+      if (!res.ok || !res.profile) {
+        return { ok: false, error: res.error ?? "Unable to update username." };
+      }
+      setUserProfile(res.profile);
+      showToast(`Username updated to @${res.profile.username}`, "success");
+      return { ok: true };
+    },
+    [user, showToast]
+  );
+
   const logOut = useCallback(async () => {
     try {
+      const current = userProfileRef.current;
+      if (user && current?.username) {
+        await updateUserPresence(user.uid, current.username, false);
+      }
       await signOut(getFirebaseAuth());
       showToast("Signed out. Switched to Guest Mode.", "info");
     } catch {
       showToast("Unable to sign out right now.", "error");
     }
-  }, [showToast]);
+  }, [user, showToast]);
 
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
+      userProfile,
       authReady,
       syncStatus,
       syncError,
+      totalUnread,
       authModalOpen,
       openAuthModal,
       closeAuthModal,
@@ -396,13 +491,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       signUpWithEmail,
       signInWithGoogle,
       resetPassword,
+      changeUsername,
       logOut,
     }),
     [
       user,
+      userProfile,
       authReady,
       syncStatus,
       syncError,
+      totalUnread,
       authModalOpen,
       openAuthModal,
       closeAuthModal,
@@ -411,6 +509,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       signUpWithEmail,
       signInWithGoogle,
       resetPassword,
+      changeUsername,
       logOut,
     ]
   );

@@ -2,42 +2,23 @@
   "entities": {
     "UserSyncState": {
       "title": "User Cloud Sync State",
-      "description": "Per-user private state synced across devices for signed-in Zustt users.",
+      "description": "Private per-user state synced across devices for signed-in Zustt users.",
       "type": "object",
       "properties": {
-        "uid": {
-          "type": "string",
-          "description": "Firebase Auth UID matching the document ID (immutable).",
-          "maxLength": 128
-        },
-        "displayName": {
-          "type": "string",
-          "description": "Optional user display name.",
-          "maxLength": 100
-        },
-        "email": {
-          "type": "string",
-          "description": "Optional user email address (private to owner).",
-          "maxLength": 320
-        },
-        "coins": {
-          "type": "integer",
-          "description": "User coin balance (defaults to 65 for new accounts).",
-          "minimum": 0,
-          "maximum": 10000000
-        },
-        "welcomeBonusClaimed": {
-          "type": "boolean",
-          "description": "Whether the one-time Welcome To Zustt room bonus has been claimed."
-        },
-        "theme": {
-          "type": "string",
-          "enum": ["light", "dark"],
-          "description": "Preferred color theme."
-        },
+        "uid": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "maxLength": 320 },
+        "username": { "type": "string", "maxLength": 24, "pattern": "^[a-z0-9_]{3,24}$" },
+        "shortId": { "type": "string", "maxLength": 10, "pattern": "^[A-Z0-9]{6,10}$" },
+        "photoURL": { "type": "string", "maxLength": 2048 },
+        "initial": { "type": "string", "maxLength": 2 },
+        "online": { "type": "boolean" },
+        "lastSeen": { "type": "string", "format": "date-time" },
+        "coins": { "type": "integer", "minimum": 0, "maximum": 10000000 },
+        "welcomeBonusClaimed": { "type": "boolean" },
+        "theme": { "type": "string", "enum": ["light", "dark"] },
         "dailyTasks": {
           "type": "object",
-          "description": "Completion state for daily tasks.",
           "properties": {
             "openDashboard": { "type": "boolean" },
             "checkRanking": { "type": "boolean" },
@@ -45,22 +26,9 @@
           },
           "required": ["openDashboard", "checkRanking", "joinVideoRoom"]
         },
-        "studyStreak": {
-          "type": "integer",
-          "description": "Current consecutive study streak in days.",
-          "minimum": 0,
-          "maximum": 100000
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Firestore server timestamp when the user record was created (immutable)."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Firestore server timestamp when the user record was last updated."
-        }
+        "studyStreak": { "type": "integer", "minimum": 0, "maximum": 100000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
         "uid",
@@ -72,12 +40,95 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UsernameDirectory": {
+      "title": "Public Username & Presence Entry",
+      "description": "PII-free directory document guaranteeing unique lowercase usernames and supporting real-time user search and online indicators.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "username": { "type": "string", "maxLength": 24, "pattern": "^[a-z0-9_]{3,24}$" },
+        "shortId": { "type": "string", "maxLength": 10, "pattern": "^[A-Z0-9]{6,10}$" },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "photoURL": { "type": "string", "maxLength": 2048 },
+        "initial": { "type": "string", "maxLength": 2 },
+        "online": { "type": "boolean" },
+        "lastSeen": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "username",
+        "shortId",
+        "displayName",
+        "photoURL",
+        "initial",
+        "online",
+        "lastSeen",
+        "updatedAt"
+      ]
+    },
+    "ChatConversation": {
+      "title": "1-on-1 Chat Conversation",
+      "description": "Conversation document keyed by sorted participant UIDs joined with an underscore.",
+      "type": "object",
+      "properties": {
+        "participants": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "participantMeta": { "type": "object" },
+        "lastMessage": { "type": "string", "maxLength": 500 },
+        "lastMessageId": { "type": "string", "maxLength": 128 },
+        "lastMessageSenderId": { "type": "string", "maxLength": 128 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "unreadCounts": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "participants",
+        "participantMeta",
+        "lastMessage",
+        "lastMessageId",
+        "lastMessageSenderId",
+        "lastMessageAt",
+        "unreadCounts",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DirectMessage": {
+      "title": "Direct Chat Message",
+      "description": "Single message inside a 1-on-1 chat conversation.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "maxLength": 128 },
+        "text": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "read": { "type": "boolean" }
+      },
+      "required": ["senderId", "text", "createdAt", "read"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": "UserSyncState",
       "description": "Private per-user cloud sync document accessible strictly to the owning authenticated user."
+    },
+    "/usernames/{username}": {
+      "schema": "UsernameDirectory",
+      "description": "PII-free unique username mapping and live presence document readable by authenticated users for search."
+    },
+    "/chats/{chatId}": {
+      "schema": "ChatConversation",
+      "description": "1-on-1 chat metadata readable/writable strictly by its two sorted UID participants."
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": "DirectMessage",
+      "description": "Messages inside a 1-on-1 chat accessible strictly to the two chat participants."
     }
   }
 }

@@ -21,6 +21,8 @@ import { useAuth } from "@/context/AuthContext";
 import type { CategoryFilter, Room, RoomMode } from "@/types/room";
 import { Avatar } from "@/components/Avatar";
 import { SyncStatusBadge } from "@/components/SyncStatusBadge";
+import { ChatsView } from "@/components/ChatsView";
+import { ProfileIdentityCard } from "@/components/ProfileIdentityCard";
 import { CreateRoomModal } from "@/components/CreateRoomModal";
 import { SearchModal } from "@/components/SearchModal";
 import { PinPromptModal } from "@/components/PinPromptModal";
@@ -69,7 +71,8 @@ export function LobbyView() {
     unlockRoom,
     showToast,
   } = useApp();
-  const { user, syncStatus, syncError, openAuthModal, logOut } = useAuth();
+  const { user, userProfile, syncStatus, syncError, totalUnread, openAuthModal, logOut } =
+    useAuth();
 
   const [activeTab, setActiveTab] = useState<ShellTab>("zustt");
   const [category, setCategory] = useState<CategoryFilter>("All");
@@ -348,9 +351,17 @@ export function LobbyView() {
                 <MessageSquare className="w-5 h-5 shrink-0" />
                 <span>Chats</span>
               </span>
-              <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-rose-500 text-white text-[11px] font-bold flex items-center justify-center shadow-sm">
-                2
-              </span>
+              {user ? (
+                totalUnread > 0 && (
+                  <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-rose-500 text-white text-[11px] font-bold flex items-center justify-center shadow-sm">
+                    {totalUnread > 99 ? "99+" : totalUnread}
+                  </span>
+                )
+              ) : (
+                <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-rose-500 text-white text-[11px] font-bold flex items-center justify-center shadow-sm">
+                  2
+                </span>
+              )}
             </button>
 
             <button
@@ -1223,103 +1234,7 @@ export function LobbyView() {
           )}
 
           {/* TAB: CHATS */}
-          {activeTab === "chats" && (
-            <section className="space-y-5">
-              <h2 className="font-display text-2xl sm:text-3xl font-bold">Chats</h2>
-              <div className="space-y-3">
-                <button
-                  type="button"
-                  onClick={() =>
-                    openInfoModal(
-                      "Zustt Team",
-                      "Welcome to Zustt! Start your first Study Room or Video Room session today and earn bonus coins.",
-                      "🎉",
-                      "linear-gradient(135deg,#0B1942,#2563eb)"
-                    )
-                  }
-                  className="w-full text-left cursor-pointer p-4 rounded-3xl bg-white dark:bg-white/5 border border-slate-200/70 dark:border-white/10 shadow-[0_8px_30px_-6px_rgba(15,23,42,0.08)] hover:shadow-[0_10px_25px_-5px_rgba(15,23,42,0.12)] transition flex items-center justify-between gap-3"
-                >
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <img
-                      src="/icons/zustt-logo.png"
-                      alt="Zustt"
-                      className="w-12 h-12 rounded-2xl object-contain shrink-0"
-                    />
-                    <div className="min-w-0">
-                      <h4 className="font-display font-bold text-base">Zustt Team</h4>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                        Welcome To Zustt room! Claim your +100 starter coins.
-                      </p>
-                    </div>
-                  </div>
-                  <span className="w-6 h-6 rounded-full bg-rose-500 text-white text-xs font-bold flex items-center justify-center shrink-0">
-                    1
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    openInfoModal(
-                      "Study Group Alpha",
-                      "Ananya: Starting the 50-minute Pomodoro session in 5 minutes!",
-                      "📚",
-                      "linear-gradient(135deg,#10b981,#06b6d4)"
-                    )
-                  }
-                  className="w-full text-left cursor-pointer p-4 rounded-3xl bg-white dark:bg-white/5 border border-slate-200/70 dark:border-white/10 shadow-[0_8px_30px_-6px_rgba(15,23,42,0.08)] hover:shadow-[0_10px_25px_-5px_rgba(15,23,42,0.12)] transition flex items-center justify-between gap-3"
-                >
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <Avatar
-                      initials="AN"
-                      color="#ec4899"
-                      ringColor="#22d3ee"
-                      size="md"
-                    />
-                    <div className="min-w-0">
-                      <h4 className="font-display font-bold text-base">
-                        Study Group Alpha
-                      </h4>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                        Ananya: Starting the 50-min Pomodoro in 5 mins!
-                      </p>
-                    </div>
-                  </div>
-                  <span className="w-6 h-6 rounded-full bg-rose-500 text-white text-xs font-bold flex items-center justify-center shrink-0">
-                    1
-                  </span>
-                </button>
-
-                {state.rooms.slice(0, 3).map((room) => (
-                  <button
-                    key={room.id}
-                    type="button"
-                    onClick={() => handleEnterRoom(room)}
-                    className="w-full text-left p-4 rounded-3xl bg-white dark:bg-white/5 border border-slate-200/70 dark:border-white/10 shadow-[0_8px_30px_-6px_rgba(15,23,42,0.08)] hover:shadow-[0_10px_25px_-5px_rgba(15,23,42,0.12)] transition flex items-center gap-3.5"
-                  >
-                    <Avatar
-                      initials={room.hostInitials}
-                      color={room.hostColor}
-                      ringColor="#22d3ee"
-                      size="md"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <h4 className="font-display font-bold text-base truncate">
-                        {room.settings.title}
-                      </h4>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                        {room.messages[room.messages.length - 1]?.text ??
-                          "Tap to enter live room chat"}
-                      </p>
-                    </div>
-                    <span className="text-xs font-bold text-blue-600 dark:text-cyan-400 shrink-0">
-                      {room.viewerCount} live
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
+          {activeTab === "chats" && <ChatsView />}
 
           {/* TAB: DISCOVER */}
           {activeTab === "discover" && (
@@ -1371,7 +1286,7 @@ export function LobbyView() {
                   </h2>
                   <p className="text-sm text-white/85 mt-1">
                     {user?.email
-                      ? `${user.email} • Level ${state.currentUser.level}`
+                      ? `${userProfile?.username ? `@${userProfile.username} • ` : ""}${user.email}`
                       : `ID: ${state.currentUser.id} • Level ${state.currentUser.level} Focus Scholar`}
                   </p>
                   <div className="flex flex-wrap justify-center sm:justify-start gap-2.5 mt-3 text-xs font-semibold">
@@ -1387,6 +1302,8 @@ export function LobbyView() {
                   </div>
                 </div>
               </div>
+
+              <ProfileIdentityCard />
 
               <div className="rounded-3xl bg-white dark:bg-white/5 border border-slate-200/70 dark:border-white/10 divide-y divide-slate-100 dark:divide-white/10 shadow-[0_8px_30px_-6px_rgba(15,23,42,0.08)] overflow-hidden">
                 <button
@@ -1692,9 +1609,17 @@ export function LobbyView() {
                 : "text-slate-500 dark:text-slate-400"
             }`}
           >
-            <span className="absolute -top-0.5 right-5 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center">
-              2
-            </span>
+            {user ? (
+              totalUnread > 0 && (
+                <span className="absolute -top-0.5 right-5 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center">
+                  {totalUnread > 99 ? "99+" : totalUnread}
+                </span>
+              )
+            ) : (
+              <span className="absolute -top-0.5 right-5 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center">
+                2
+              </span>
+            )}
             <span className="text-xl leading-none">💬</span>
             <span className="text-[10px] font-semibold">Chats</span>
           </button>

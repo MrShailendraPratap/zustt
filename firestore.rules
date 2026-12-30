@@ -1,25 +1,57 @@
 rules_version = '2';
 
 // Assumed Data Model:
-// Collection: users (Document ID: Firebase Auth UID)
-//   - uid: string (required, immutable, must match document ID and request.auth.uid, size 1..128)
+// Collection: users (Document ID: Firebase Auth UID, PRIVATE to owner)
+//   - uid: string (required, immutable, == doc ID & request.auth.uid, size 1..128)
 //   - displayName: string (optional, size <= 100)
-//   - email: string (optional, valid email or empty string, size <= 320, private to owner)
-//   - coins: int (required, 0..10000000, defaults to 65 for new accounts)
-//   - welcomeBonusClaimed: bool (required)
+//   - email: string (optional, valid email or '', size <= 320, PRIVATE to owner)
+//   - username: string (optional, ^[a-z0-9_]{3,24}$, 1-to-1 bound to /usernames/{username})
+//   - shortId: string (optional, ^[A-Z0-9]{6,10}$, derived from UID when alphanumeric >= 8)
+//   - photoURL: string (optional, '' or https:// URL, size <= 2048)
+//   - initial: string (optional, size <= 2)
+//   - online: bool (optional)
+//   - lastSeen: timestamp (optional, == request.time when written)
+//   - coins: int (required, 0..10000000) — personal synced state (client-writable in prototype)
+//   - welcomeBonusClaimed: bool (required, monotonic false -> true on update)
 //   - theme: string (required, 'light' or 'dark')
-//   - dailyTasks: map (required, exact keys: openDashboard: bool, checkRanking: bool, joinVideoRoom: bool)
-//   - studyStreak: int (required, 0..100000)
-//   - createdAt: timestamp (required, immutable)
-//   - updatedAt: timestamp (required)
+//   - dailyTasks: map (required, exact keys: openDashboard, checkRanking, joinVideoRoom bools)
+//   - studyStreak: int (required, 0..100000) — personal synced state (client-writable in prototype)
+//   - createdAt: timestamp (required, immutable, == request.time on create)
+//   - updatedAt: timestamp (required, == request.time)
+//
+// Collection: usernames (Document ID: unique lowercase handle ^[a-z0-9_]{3,24}$, PII-free)
+//   - uid: string (required, immutable, == request.auth.uid on create, size 1..128)
+//   - username: string (required, immutable, == doc ID, 1-to-1 bound to users/{uid}.username)
+//   - shortId: string (required, immutable, derived from UID when alphanumeric >= 8)
+//   - displayName: string (required, size 0..100)
+//   - photoURL: string (required, '' or https:// URL, size <= 2048)
+//   - initial: string (required, size 1..2)
+//   - online: bool (required)
+//   - lastSeen: timestamp (required, == request.time)
+//   - updatedAt: timestamp (required, == request.time)
+//
+// Collection: chats (Document ID: sorted [uid1, uid2].join('_'))
+//   - participants: list of 2 unique sorted strings (1..128 chars, no '_' or '/'), matching chatId (immutable)
+//   - participantMeta: map keyed strictly by participants with PII-free displayName/username/photoURL/initial
+//   - lastMessage: string (size <= 500)
+//   - lastMessageId: string ('' on create, or ID of newly created message doc in same batch)
+//   - lastMessageSenderId: string ('' on create, or one of participants)
+//   - lastMessageAt: timestamp (== request.time on create and when updated)
+//   - unreadCounts: map keyed strictly by participants with ints 0..1000000
+//   - createdAt: timestamp (immutable, == request.time on create)
+//   - updatedAt: timestamp (== request.time)
+//
+// Subcollection: chats/{chatId}/messages/{messageId}
+//   - senderId: string (required, immutable, == request.auth.uid on create)
+//   - text: string (required, immutable, size 1..2000, non-whitespace)
+//   - createdAt: timestamp (required, immutable, == request.time on create)
+//   - read: bool (required; false on create; recipient-only flip false -> true)
 //
 // Access Matrix:
-// - /users/{userId}:
-//   - get: owner only (request.auth.uid == userId)
-//   - list: denied (private per-user documents)
-//   - create: owner only, uid == userId, valid schema/types/bounds
-//   - update: owner only, uid and createdAt immutable, valid schema/types/bounds
-//   - delete: owner only (request.auth.uid == userId)
+// - /users/{userId}: get owner only; list denied; create/update owner only with strict validation and bidirectional 1-to-1 username sync; delete denied.
+// - /usernames/{username}: get any authenticated user (PII-free); list authenticated with 1 <= limit <= 10; create/update owner only with getAfter() 1-to-1 binding and old-handle release; delete owner only when unlinked from users/{uid}.
+// - /chats/{chatId}: get handles resource==null safely for participant chatId; list participants only; create empty initial summary verifying non-empty usernames; update split into mark-read & atomic send-message (getAfter bound to new message + caller username verified); delete denied.
+// - /chats/{chatId}/messages/{messageId}: get/list participants only; create sender participant atomically linked to parent lastMessageId; update recipient read flag false->true only; delete denied.
 // - All other paths: denied by default.
 
 service cloud.firestore {
@@ -56,6 +88,25 @@ service cloud.firestore {
         && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+[.][a-zA-Z]{2,}$");
     }
 
+    function isValidPhotoUrl(url) {
+      return url is string
+        && url.size() <= 2048
+        && (url == '' || url.matches("^https://[^\\s/]+(/.*)?$"));
+    }
+
+    function isValidUsername(u) {
+      return u is string && u.matches("^[a-z0-9_]{3,24}$");
+    }
+
+    function isValidShortId(s) {
+      return s is string && s.matches("^[A-Z0-9]{6,10}$");
+    }
+
+    function isValidDerivedShortId(uid, s) {
+      return isValidShortId(s)
+        && (!uid.matches("^[A-Za-z0-9]{8,}$") || s == uid.upper()[0:8]);
+    }
+
     function isValidDailyTasks(tasks) {
       return tasks is map
         && hasRequiredFields(tasks, ['openDashboard', 'checkRanking', 'joinVideoRoom'])
@@ -80,6 +131,12 @@ service cloud.firestore {
           'uid',
           'displayName',
           'email',
+          'username',
+          'shortId',
+          'photoURL',
+          'initial',
+          'online',
+          'lastSeen',
           'coins',
           'welcomeBonusClaimed',
           'theme',
@@ -93,6 +150,12 @@ service cloud.firestore {
         && data.uid.size() <= 128
         && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 100))
         && (!('email' in data) || data.email == '' || isValidEmail(data.email))
+        && (!('username' in data) || isValidUsername(data.username))
+        && (!('shortId' in data) || isValidDerivedShortId(data.uid, data.shortId))
+        && (!('photoURL' in data) || isValidPhotoUrl(data.photoURL))
+        && (!('initial' in data) || (data.initial is string && data.initial.size() <= 2))
+        && (!('online' in data) || data.online is bool)
+        && (!('lastSeen' in data) || data.lastSeen is timestamp)
         && data.coins is int
         && data.coins >= 0
         && data.coins <= 10000000
@@ -107,16 +170,329 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function ownsUsernameAfter(username, userId) {
+      return existsAfter(/databases/$(database)/documents/usernames/$(username))
+        && getAfter(/databases/$(database)/documents/usernames/$(username)).data.uid == userId;
+    }
+
+    function usernameReleasedAfter(username, userId) {
+      return !existsAfter(/databases/$(database)/documents/usernames/$(username))
+        || getAfter(/databases/$(database)/documents/usernames/$(username)).data.uid != userId;
+    }
+
+    function isUserHandleSyncValidOnUpdate(userId) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['username'])
+        || (
+          (
+            resource.data.get('username', '') == ''
+            || resource.data.get('username', '') == request.resource.data.get('username', '')
+            || usernameReleasedAfter(resource.data.get('username', ''), userId)
+          )
+          && (
+            !('username' in request.resource.data)
+            || ownsUsernameAfter(request.resource.data.username, userId)
+          )
+        );
+    }
+
+    function isValidUsernameDoc(data, usernameId) {
+      return isValidUsername(usernameId)
+        && hasRequiredFields(data, [
+          'uid',
+          'username',
+          'shortId',
+          'displayName',
+          'photoURL',
+          'initial',
+          'online',
+          'lastSeen',
+          'updatedAt'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'uid',
+          'username',
+          'shortId',
+          'displayName',
+          'photoURL',
+          'initial',
+          'online',
+          'lastSeen',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid.size() > 0
+        && data.uid.size() <= 128
+        && data.username == usernameId
+        && isValidDerivedShortId(data.uid, data.shortId)
+        && data.displayName is string
+        && data.displayName.size() <= 100
+        && isValidPhotoUrl(data.photoURL)
+        && data.initial is string
+        && data.initial.size() >= 1
+        && data.initial.size() <= 2
+        && data.online is bool
+        && data.lastSeen is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function previousHandleReleased(userId, nextUsername) {
+      return !exists(/databases/$(database)/documents/users/$(userId))
+        || get(/databases/$(database)/documents/users/$(userId)).data.get('username', '') == ''
+        || get(/databases/$(database)/documents/users/$(userId)).data.get('username', '') == nextUsername
+        || usernameReleasedAfter(get(/databases/$(database)/documents/users/$(userId)).data.get('username', ''), userId);
+    }
+
+    function isValidMetaEntry(entry) {
+      return entry is map
+        && hasRequiredFields(entry, ['displayName', 'username', 'photoURL', 'initial'])
+        && hasOnlyAllowedFields(entry, ['displayName', 'username', 'photoURL', 'initial'])
+        && entry.displayName is string
+        && entry.displayName.size() <= 100
+        && entry.username is string
+        && (entry.username == '' || isValidUsername(entry.username))
+        && isValidPhotoUrl(entry.photoURL)
+        && entry.initial is string
+        && entry.initial.size() <= 2;
+    }
+
+    function metaUsernameMatchesUid(entry, uid) {
+      return entry.username == ''
+        || (
+          exists(/databases/$(database)/documents/usernames/$(entry.username))
+          && get(/databases/$(database)/documents/usernames/$(entry.username)).data.uid == uid
+        );
+    }
+
+    function isValidParticipantUid(p) {
+      return p is string
+        && p.size() > 0
+        && p.size() <= 128
+        && !p.matches(".*[_/].*");
+    }
+
+    function isValidChat(data, chatId) {
+      return hasRequiredFields(data, [
+          'participants',
+          'participantMeta',
+          'lastMessage',
+          'lastMessageId',
+          'lastMessageSenderId',
+          'lastMessageAt',
+          'unreadCounts',
+          'createdAt',
+          'updatedAt'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'participants',
+          'participantMeta',
+          'lastMessage',
+          'lastMessageId',
+          'lastMessageSenderId',
+          'lastMessageAt',
+          'unreadCounts',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.participants is list
+        && data.participants.size() == 2
+        && isValidParticipantUid(data.participants[0])
+        && isValidParticipantUid(data.participants[1])
+        && data.participants[0] != data.participants[1]
+        && data.participants[0] < data.participants[1]
+        && chatId == data.participants[0] + '_' + data.participants[1]
+        && data.participantMeta is map
+        && hasRequiredFields(data.participantMeta, data.participants)
+        && hasOnlyAllowedFields(data.participantMeta, data.participants)
+        && isValidMetaEntry(data.participantMeta[data.participants[0]])
+        && isValidMetaEntry(data.participantMeta[data.participants[1]])
+        && data.lastMessage is string
+        && data.lastMessage.size() <= 500
+        && data.lastMessageId is string
+        && data.lastMessageId.size() <= 128
+        && data.lastMessageSenderId is string
+        && (data.lastMessageSenderId == '' || data.lastMessageSenderId in data.participants)
+        && data.lastMessageAt is timestamp
+        && data.unreadCounts is map
+        && hasRequiredFields(data.unreadCounts, data.participants)
+        && hasOnlyAllowedFields(data.unreadCounts, data.participants)
+        && data.unreadCounts[data.participants[0]] is int
+        && data.unreadCounts[data.participants[0]] >= 0
+        && data.unreadCounts[data.participants[0]] <= 1000000
+        && data.unreadCounts[data.participants[1]] is int
+        && data.unreadCounts[data.participants[1]] >= 0
+        && data.unreadCounts[data.participants[1]] <= 1000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isMarkReadUpdate(me, peer) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['unreadCounts', 'updatedAt'])
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.unreadCounts[me] == 0
+        && request.resource.data.unreadCounts[peer] == resource.data.unreadCounts[peer];
+    }
+
+    function isMessagePreviewMatching(chatId, messageId, preview, me) {
+      return messageId.size() > 0
+        && !exists(/databases/$(database)/documents/chats/$(chatId)/messages/$(messageId))
+        && existsAfter(/databases/$(database)/documents/chats/$(chatId)/messages/$(messageId))
+        && getAfter(/databases/$(database)/documents/chats/$(chatId)/messages/$(messageId)).data.senderId == me
+        && getAfter(/databases/$(database)/documents/chats/$(chatId)/messages/$(messageId)).data.createdAt == request.time
+        && (
+          preview == getAfter(/databases/$(database)/documents/chats/$(chatId)/messages/$(messageId)).data.text
+          || (
+            getAfter(/databases/$(database)/documents/chats/$(chatId)/messages/$(messageId)).data.text.size() > 500
+            && preview == getAfter(/databases/$(database)/documents/chats/$(chatId)/messages/$(messageId)).data.text[0:500]
+          )
+        );
+    }
+
+    function isSendMessageUpdate(me, peer, chatId) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'participantMeta',
+          'lastMessage',
+          'lastMessageId',
+          'lastMessageSenderId',
+          'lastMessageAt',
+          'unreadCounts',
+          'updatedAt'
+        ])
+        && request.resource.data.participantMeta[peer] == resource.data.participantMeta[peer]
+        && metaUsernameMatchesUid(request.resource.data.participantMeta[me], me)
+        && request.resource.data.lastMessageSenderId == me
+        && request.resource.data.lastMessage.size() >= 1
+        && request.resource.data.lastMessageAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.unreadCounts[me] == 0
+        && request.resource.data.unreadCounts[peer] == resource.data.unreadCounts[peer] + 1
+        && request.resource.data.unreadCounts[peer] <= 1000000
+        && isMessagePreviewMatching(chatId, request.resource.data.lastMessageId, request.resource.data.lastMessage, me);
+    }
+
+    function isValidChatUpdateForCaller(me, peer, chatId) {
+      return request.auth.uid == me
+        && (isMarkReadUpdate(me, peer) || isSendMessageUpdate(me, peer, chatId));
+    }
+
+    function isChatParticipant(chatId) {
+      return isAuthenticated()
+        && exists(/databases/$(database)/documents/chats/$(chatId))
+        && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants;
+    }
+
+    function isValidMessage(data) {
+      return hasRequiredFields(data, ['senderId', 'text', 'createdAt', 'read'])
+        && hasOnlyAllowedFields(data, ['senderId', 'text', 'createdAt', 'read'])
+        && data.senderId is string
+        && data.senderId.size() > 0
+        && data.senderId.size() <= 128
+        && data.text is string
+        && data.text.size() >= 1
+        && data.text.size() <= 2000
+        && !data.text.matches("^[\\s]*$")
+        && data.createdAt is timestamp
+        && data.read is bool;
+    }
+
     match /users/{userId} {
-      allow get, delete: if isOwner(userId);
+      allow get: if isOwner(userId);
       allow list: if false;
       allow create: if isOwner(userId)
         && request.resource.data.uid == userId
-        && isValidUserSync(request.resource.data);
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && (!('lastSeen' in request.resource.data) || request.resource.data.lastSeen == request.time)
+        && isValidUserSync(request.resource.data)
+        && (!('username' in request.resource.data) || ownsUsernameAfter(request.resource.data.username, userId));
       allow update: if isOwner(userId)
         && isValidUserSync(request.resource.data)
         && uidNotModified()
-        && areImmutableFieldsUnchanged(['uid', 'createdAt']);
+        && areImmutableFieldsUnchanged(['uid', 'createdAt'])
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastSeen']) || request.resource.data.lastSeen == request.time)
+        && request.resource.data.updatedAt == request.time
+        && !(resource.data.welcomeBonusClaimed == true && request.resource.data.welcomeBonusClaimed == false)
+        && isUserHandleSyncValidOnUpdate(userId);
+      allow delete: if false;
+    }
+
+    match /usernames/{username} {
+      allow get: if isAuthenticated();
+      allow list: if isAuthenticated()
+        && request.query.limit != null
+        && request.query.limit >= 1
+        && request.query.limit <= 10;
+      allow create: if isAuthenticated()
+        && isValidUsernameDoc(request.resource.data, username)
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.lastSeen == request.time
+        && request.resource.data.updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('username', '') == username
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('shortId', '') == request.resource.data.shortId
+        && previousHandleReleased(request.auth.uid, username);
+      allow update: if isAuthenticated()
+        && resource.data.uid == request.auth.uid
+        && isValidUsernameDoc(request.resource.data, username)
+        && areImmutableFieldsUnchanged(['uid', 'username', 'shortId'])
+        && request.resource.data.lastSeen == request.time
+        && request.resource.data.updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('username', '') == username
+        && previousHandleReleased(request.auth.uid, username);
+      allow delete: if isAuthenticated()
+        && resource.data.uid == request.auth.uid
+        && (
+          !existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
+          || getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('username', '') != username
+        );
+    }
+
+    match /chats/{chatId} {
+      allow get: if isAuthenticated()
+        && (
+          (resource == null && chatId.split('_').size() == 2 && request.auth.uid in chatId.split('_'))
+          || (resource != null && request.auth.uid in resource.data.participants)
+        );
+      allow list: if isAuthenticated()
+        && request.auth.uid in resource.data.participants;
+      allow create: if isAuthenticated()
+        && isValidChat(request.resource.data, chatId)
+        && request.auth.uid in request.resource.data.participants
+        && metaUsernameMatchesUid(request.resource.data.participantMeta[request.resource.data.participants[0]], request.resource.data.participants[0])
+        && metaUsernameMatchesUid(request.resource.data.participantMeta[request.resource.data.participants[1]], request.resource.data.participants[1])
+        && request.resource.data.lastMessage == ''
+        && request.resource.data.lastMessageId == ''
+        && request.resource.data.lastMessageSenderId == ''
+        && request.resource.data.lastMessageAt == request.time
+        && request.resource.data.unreadCounts[request.resource.data.participants[0]] == 0
+        && request.resource.data.unreadCounts[request.resource.data.participants[1]] == 0
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isAuthenticated()
+        && isValidChat(request.resource.data, chatId)
+        && areImmutableFieldsUnchanged(['participants', 'createdAt'])
+        && (
+          isValidChatUpdateForCaller(resource.data.participants[0], resource.data.participants[1], chatId)
+          || isValidChatUpdateForCaller(resource.data.participants[1], resource.data.participants[0], chatId)
+        );
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get, list: if isChatParticipant(chatId);
+        allow create: if isChatParticipant(chatId)
+          && isValidMessage(request.resource.data)
+          && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.read == false
+          && getAfter(/databases/$(database)/documents/chats/$(chatId)).data.lastMessageId == messageId
+          && getAfter(/databases/$(database)/documents/chats/$(chatId)).data.lastMessageAt == request.time;
+        allow update: if isChatParticipant(chatId)
+          && resource.data.senderId != request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+          && resource.data.read == false
+          && request.resource.data.read == true;
+        allow delete: if false;
+      }
     }
 
     match /{document=**} {

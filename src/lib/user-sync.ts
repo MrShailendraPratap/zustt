@@ -136,7 +136,7 @@ export async function loadOrInitializeUserSync(
 
 /**
  * Persists updated sync fields to Firestore without overwriting immutable
- * `uid` or `createdAt` fields.
+ * `uid` or `createdAt` fields (or username/presence fields managed by chat.ts).
  */
 export async function saveUserSync(
   user: User,
