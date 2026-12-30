@@ -905,35 +905,65 @@ export function LobbyView() {
                   </button>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() =>
-                    featuredVideoRoom
-                      ? openRoomModal(featuredVideoRoom, 4)
-                      : handleOpenCreate("Video")
-                  }
-                  className="banner-shine relative w-full text-left overflow-hidden rounded-[26px] px-6 py-5 shadow-[0_12px_28px_-6px_rgba(88,68,236,0.34)] border-[2.5px] border-[#ebd5a7] dark:border-white/15 active:scale-[0.99] transition"
+                <div
+                  className="banner-shine relative w-full overflow-hidden rounded-[28px] p-5 sm:p-6 shadow-[0_12px_28px_-6px_rgba(88,68,236,0.34)] border border-white/25 space-y-4"
                   style={{
                     background:
-                      "linear-gradient(125deg, #544cf0 0%, #8a43ea 52%, #d946b8 100%)",
+                      "linear-gradient(135deg, #4f46e5 0%, #7c3aed 50%, #ec4899 100%)",
                   }}
                 >
-                  <span className="inline-block bg-[#fcd34d] text-amber-950 font-display font-bold text-[10px] uppercase tracking-wider px-3 py-1 rounded-full mb-3 shadow-sm">
-                    LIVE
-                  </span>
-                  <h3 className="font-display text-[26px] font-bold text-white leading-tight drop-shadow-sm">
-                    Video Room
-                  </h3>
-                  <p className="text-[13px] text-white/95 font-medium max-w-[66%] leading-snug mt-1.5">
-                    Study together, share screen &amp; chat live with friends.
-                  </p>
-                  <div
-                    aria-hidden="true"
-                    className="absolute right-4 bottom-3 text-[58px] leading-none drop-shadow-xl animate-float select-none"
-                  >
-                    📺
+                  <div className="relative z-10 flex items-start justify-between gap-3">
+                    <div className="space-y-2.5 min-w-0 flex-1">
+                      <div className="inline-flex items-center gap-2 bg-white/20 backdrop-blur-md text-white font-display font-bold text-[11px] uppercase tracking-wider px-3 py-1 rounded-full">
+                        <span className="w-2 h-2 rounded-full bg-emerald-300 animate-pulse" />
+                        <span>LIVE HD</span>
+                      </div>
+                      <h3 className="font-display text-[26px] font-bold text-white leading-tight drop-shadow">
+                        Video Room
+                      </h3>
+                    </div>
+
+                    {/* Decorative Play Badge Graphic (matching desktop) */}
+                    <div
+                      aria-hidden="true"
+                      className="shrink-0 animate-float select-none"
+                    >
+                      <div className="w-20 h-20 rounded-[1.5rem] bg-white/15 backdrop-blur-lg border border-white/30 flex items-center justify-center shadow-2xl">
+                        <div className="w-12 h-12 rounded-full bg-gradient-to-br from-amber-300 to-orange-500 flex items-center justify-center shadow-xl">
+                          <Play className="w-6 h-6 text-white fill-current ml-0.5" />
+                        </div>
+                      </div>
+                    </div>
                   </div>
-                </button>
+
+                  <p className="relative z-10 text-[13px] text-white/90 font-medium leading-relaxed">
+                    Join live study &amp; video hangouts. Watch synced YouTube videos,
+                    take a voice seat, and keep your focus streak alive!
+                  </p>
+
+                  <div className="relative z-10 flex flex-wrap items-center gap-2.5 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        featuredVideoRoom
+                          ? openRoomModal(featuredVideoRoom, 4)
+                          : handleOpenCreate("Video")
+                      }
+                      className="inline-flex items-center gap-2 bg-white text-indigo-700 font-display font-bold text-sm px-4 py-2.5 rounded-2xl shadow-lg hover:bg-amber-50 active:scale-95 transition"
+                    >
+                      <Play className="w-4 h-4 fill-current" />
+                      <span>Join Room</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenCreate("Video")}
+                      className="inline-flex items-center gap-1.5 bg-white/15 hover:bg-white/25 backdrop-blur-md border border-white/30 text-white font-display font-semibold text-sm px-4 py-2.5 rounded-2xl active:scale-95 transition"
+                    >
+                      <Plus className="w-4 h-4 stroke-[2.5]" />
+                      <span>Create Room</span>
+                    </button>
+                  </div>
+                </div>
               </div>
 
               {/* DESKTOP (lg+): Top Row 3 Quick-Action Cards (Ranking, Tasks, Friends) */}
