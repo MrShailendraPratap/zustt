@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronLeft,
   X,
@@ -16,6 +16,9 @@ import {
   Info,
   SkipBack,
   SkipForward,
+  Compass,
+  Mic,
+  MicOff,
 } from "lucide-react";
 import type { VideoItem } from "@/types/room";
 import {
@@ -23,12 +26,67 @@ import {
   extractYouTubePlaylistId,
   fetchYouTubePlaylistItems,
   getYouTubeApiKey,
-  getYouTubeThumbnail,
   parseYouTubeInput,
-  QUICK_ADD_CATALOG,
   searchYouTubeApi,
   type YouTubeSearchResult,
 } from "@/lib/youtube";
+
+const QUICK_CATEGORIES = [
+  "Music",
+  "Study",
+  "Lo-fi",
+  "Live",
+  "Gaming",
+  "Podcasts",
+  "Coding",
+  "News",
+];
+
+function formatRelativeTime(iso?: string): string {
+  if (!iso) return "";
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return "";
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return "just now";
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d ago`;
+  const weeks = Math.floor(days / 7);
+  if (weeks < 5) return `${weeks}w ago`;
+  const months = Math.floor(days / 30);
+  if (months < 12) return `${months}mo ago`;
+  const years = Math.floor(days / 365);
+  return `${years}y ago`;
+}
+
+interface SpeechRecognitionAlternativeLike {
+  transcript: string;
+}
+
+interface SpeechRecognitionResultLike {
+  0: SpeechRecognitionAlternativeLike;
+}
+
+interface SpeechRecognitionEventLike {
+  results: ArrayLike<SpeechRecognitionResultLike>;
+}
+
+interface SpeechRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+}
+
+type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
 
 export type PickerTab = "search" | "playlist" | "paste" | "queue";
 
@@ -86,7 +144,11 @@ function PlaylistModalInner({
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [apiResults, setApiResults] = useState<YouTubeSearchResult[] | null>(null);
+  const [hasSearched, setHasSearched] = useState(false);
+  const [showCategories, setShowCategories] = useState(false);
+  const [listening, setListening] = useState(false);
   const [hasApiKey] = useState(() => Boolean(getYouTubeApiKey()));
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
 
   const [playlistInput, setPlaylistInput] = useState("");
   const [loadingPlaylist, setLoadingPlaylist] = useState(false);
@@ -100,16 +162,15 @@ function PlaylistModalInner({
 
   const isFull = queue.length >= 20;
 
-  const quickCatalogFiltered = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return QUICK_ADD_CATALOG;
-    return QUICK_ADD_CATALOG.filter(
-      (item) =>
-        item.title.toLowerCase().includes(q) ||
-        item.channel.toLowerCase().includes(q) ||
-        item.category.toLowerCase().includes(q)
-    );
-  }, [searchQuery]);
+  useEffect(() => {
+    return () => {
+      try {
+        recognitionRef.current?.abort();
+      } catch {
+        // ignore cleanup errors
+      }
+    };
+  }, []);
 
   const parsedPaste = useMemo(() => parseYouTubeInput(pasteInput), [pasteInput]);
 
@@ -121,17 +182,33 @@ function PlaylistModalInner({
     onClose();
   };
 
-  const handleSearch = async (e?: React.FormEvent, nextType?: "video" | "playlist") => {
+  const handleClearSearch = () => {
+    setSearchQuery("");
+    setHasSearched(false);
+    setApiResults(null);
+    setSearchError(null);
+  };
+
+  const handleSearch = async (
+    e?: React.FormEvent,
+    nextType?: "video" | "playlist",
+    queryOverride?: string
+  ) => {
     e?.preventDefault();
     const typeToUse = nextType ?? searchType;
-    const q = searchQuery.trim();
+    const q = (queryOverride ?? searchQuery).trim();
     if (!q) {
-      setApiResults(null);
-      setSearchError(null);
+      handleClearSearch();
       return;
     }
+    if (queryOverride !== undefined) {
+      setSearchQuery(queryOverride);
+    }
+    setHasSearched(true);
+    setShowCategories(false);
     if (!hasApiKey) {
       setApiResults(null);
+      setSearchError(null);
       return;
     }
     setSearching(true);
@@ -144,6 +221,56 @@ function PlaylistModalInner({
       return;
     }
     setApiResults(res.results);
+  };
+
+  const handleVoiceSearch = () => {
+    if (typeof window === "undefined") return;
+    if (listening && recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // ignore
+      }
+      setListening(false);
+      return;
+    }
+
+    const speechWindow = window as unknown as {
+      SpeechRecognition?: SpeechRecognitionCtor;
+      webkitSpeechRecognition?: SpeechRecognitionCtor;
+    };
+    const Recognition =
+      speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition;
+    if (!Recognition) {
+      onShowToast("Voice search is not supported in this browser.", "info");
+      return;
+    }
+
+    try {
+      const recognition = new Recognition();
+      recognition.lang = "en-US";
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+      recognition.onresult = (event) => {
+        const transcript = event.results?.[0]?.[0]?.transcript?.trim() ?? "";
+        if (transcript) {
+          void handleSearch(undefined, searchType, transcript);
+        }
+      };
+      recognition.onerror = () => {
+        setListening(false);
+        onShowToast("Could not capture voice input. Please try again.", "warning");
+      };
+      recognition.onend = () => {
+        setListening(false);
+      };
+      recognitionRef.current = recognition;
+      setListening(true);
+      recognition.start();
+    } catch {
+      setListening(false);
+      onShowToast("Microphone access unavailable for voice search.", "warning");
+    }
   };
 
   const handleLoadPlaylistId = async (
@@ -340,45 +467,183 @@ function PlaylistModalInner({
         </div>
 
         {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-3.5">
-          {/* TAB 1: SEARCH YOUTUBE */}
-          {activeTab === "search" && (
-            <div className="space-y-3.5">
-              <form onSubmit={(e) => void handleSearch(e)} className="flex items-center gap-2">
-                <div className="relative flex-1 min-w-0">
-                  <Search className="w-4 h-4 text-[#687085] absolute left-3.5 top-1/2 -translate-y-1/2" />
+        <div
+          className={`flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-3.5 ${
+            activeTab === "search" ? "bg-[#0f0f0f]" : ""
+          }`}
+        >
+          {/* TAB 1: OFFICIAL YOUTUBE-STYLE SEARCH */}
+          {activeTab === "search" && !hasSearched && !searching && (
+            <div className="min-h-full flex flex-col items-center justify-center py-8 px-1 space-y-6">
+              {/* Centered Red YouTube Play Logo */}
+              <div
+                aria-hidden="true"
+                className="w-[72px] h-[50px] rounded-[14px] bg-[#FF0000] flex items-center justify-center shadow-[0_8px_28px_-6px_rgba(255,0,0,0.55)] select-none"
+              >
+                <Play className="w-7 h-7 fill-white text-white ml-1" />
+              </div>
+
+              {/* Pill-shaped Dark Search Bar with Compass (Explore) & Mic (Voice Search) */}
+              <div className="w-full max-w-md space-y-3">
+                <form
+                  onSubmit={(e) => void handleSearch(e)}
+                  className="flex items-center gap-1.5 h-12 px-2 rounded-full bg-[#212121] border border-white/10 focus-within:border-white/25 transition-colors shadow-sm"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setShowCategories((prev) => !prev)}
+                    aria-label="Explore quick categories"
+                    title="Explore categories"
+                    className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                      showCategories
+                        ? "bg-white/15 text-white"
+                        : "text-[#aaaaaa] hover:text-white hover:bg-white/10"
+                    }`}
+                  >
+                    <Compass className="w-5 h-5" />
+                  </button>
+
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search YouTube"
-                    className="w-full h-10 pl-10 pr-3 rounded-xl bg-[#0d0e12] border border-[#242733] focus:border-[#00c8ff] focus:outline-none text-sm text-white placeholder:text-[#687085]"
+                    className="flex-1 min-w-0 bg-transparent text-[15px] text-[#f1f1f1] placeholder:text-[#888888] focus:outline-none px-1"
                   />
+
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={handleClearSearch}
+                      aria-label="Clear search"
+                      className="w-8 h-8 rounded-full text-[#aaaaaa] hover:text-white hover:bg-white/10 flex items-center justify-center shrink-0 transition-colors"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={handleVoiceSearch}
+                    aria-label={listening ? "Stop voice search" : "Search with voice"}
+                    title={listening ? "Listening…" : "Search with voice"}
+                    className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                      listening
+                        ? "bg-[#FF0000] text-white animate-pulse"
+                        : "bg-white/8 text-[#f1f1f1] hover:bg-white/15"
+                    }`}
+                  >
+                    {listening ? (
+                      <MicOff className="w-4 h-4" />
+                    ) : (
+                      <Mic className="w-4 h-4" />
+                    )}
+                  </button>
+                </form>
+
+                {/* Optional Quick Category Chips (toggled by Compass icon) */}
+                {showCategories && (
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
+                    {QUICK_CATEGORIES.map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => void handleSearch(undefined, searchType, cat)}
+                        className="px-3.5 h-8 rounded-full bg-[#212121] hover:bg-[#303030] border border-white/10 text-xs font-medium text-[#f1f1f1] transition-colors"
+                      >
+                        {cat}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {listening && (
+                  <p className="text-center text-xs font-medium text-[#ff6b6b]">
+                    Listening… speak your search query
+                  </p>
+                )}
+              </div>
+
+              {/* Official YouTube-Style Rounded Dark Empty Card */}
+              <div className="w-full max-w-md rounded-2xl bg-[#212121] border border-white/[0.06] px-6 py-7 text-center space-y-2 shadow-sm">
+                <h3 className="text-lg font-bold text-[#f1f1f1] tracking-tight">
+                  Try searching to get started
+                </h3>
+                <p className="text-[13px] text-[#aaaaaa] leading-relaxed">
+                  Start watching videos to help us build a feed of videos that you&apos;ll love.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 1: SEARCH RESULTS STATE */}
+          {activeTab === "search" && (hasSearched || searching) && (
+            <div className="space-y-3.5">
+              {/* Top Compact YouTube Pill Search Bar */}
+              <form
+                onSubmit={(e) => void handleSearch(e)}
+                className="flex items-center gap-2"
+              >
+                <div className="flex-1 min-w-0 flex items-center gap-1 h-11 px-2.5 rounded-full bg-[#212121] border border-white/10 focus-within:border-white/25 transition-colors">
+                  <Search className="w-4 h-4 text-[#aaaaaa] shrink-0 ml-1" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search YouTube"
+                    className="flex-1 min-w-0 bg-transparent text-sm text-[#f1f1f1] placeholder:text-[#888888] focus:outline-none px-1.5"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={handleClearSearch}
+                      aria-label="Clear search and return home"
+                      className="w-7 h-7 rounded-full text-[#aaaaaa] hover:text-white hover:bg-white/10 flex items-center justify-center shrink-0 transition-colors"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleVoiceSearch}
+                    aria-label={listening ? "Stop voice search" : "Search with voice"}
+                    className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                      listening
+                        ? "bg-[#FF0000] text-white animate-pulse"
+                        : "text-[#f1f1f1] hover:bg-white/10"
+                    }`}
+                  >
+                    {listening ? (
+                      <MicOff className="w-4 h-4" />
+                    ) : (
+                      <Mic className="w-4 h-4" />
+                    )}
+                  </button>
                 </div>
                 <button
                   type="submit"
                   disabled={searching}
-                  className="h-10 px-4 rounded-xl bg-[#00c8ff] hover:bg-[#24d3ff] disabled:opacity-60 text-[#0d0e12] text-sm font-bold shrink-0 transition-colors flex items-center gap-1.5"
+                  className="h-11 px-4 rounded-full bg-[#212121] hover:bg-[#303030] border border-white/10 disabled:opacity-60 text-[#f1f1f1] text-xs font-semibold shrink-0 transition-colors flex items-center gap-1.5"
                 >
                   {searching && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                   <span>Search</span>
                 </button>
               </form>
 
-              {/* Video / Playlist Type Filter */}
+              {/* Videos | Playlists Filter Chips */}
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => {
                     setSearchType("video");
-                    if (hasApiKey && searchQuery.trim()) {
+                    if (searchQuery.trim()) {
                       void handleSearch(undefined, "video");
                     }
                   }}
-                  className={`px-3 h-7 rounded-lg text-[11px] font-semibold border transition-colors ${
+                  className={`px-3.5 h-8 rounded-lg text-xs font-medium transition-colors ${
                     searchType === "video"
-                      ? "bg-white text-[#0d0e12] border-white"
-                      : "bg-[#0d0e12] text-[#9ca3b5] border-[#242733] hover:text-white"
+                      ? "bg-[#f1f1f1] text-[#0f0f0f]"
+                      : "bg-[#212121] text-[#f1f1f1] hover:bg-[#303030]"
                   }`}
                 >
                   Videos
@@ -387,33 +652,34 @@ function PlaylistModalInner({
                   type="button"
                   onClick={() => {
                     setSearchType("playlist");
-                    if (hasApiKey && searchQuery.trim()) {
+                    if (searchQuery.trim()) {
                       void handleSearch(undefined, "playlist");
                     }
                   }}
-                  className={`px-3 h-7 rounded-lg text-[11px] font-semibold border transition-colors ${
+                  className={`px-3.5 h-8 rounded-lg text-xs font-medium transition-colors ${
                     searchType === "playlist"
-                      ? "bg-[#e5b869] text-[#0d0e12] border-[#e5b869]"
-                      : "bg-[#0d0e12] text-[#9ca3b5] border-[#242733] hover:text-white"
+                      ? "bg-[#f1f1f1] text-[#0f0f0f]"
+                      : "bg-[#212121] text-[#f1f1f1] hover:bg-[#303030]"
                   }`}
                 >
                   Playlists
                 </button>
               </div>
 
+              {/* Missing API Key Inline Note */}
               {!hasApiKey && (
-                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-400/25 flex items-start gap-2.5 text-xs text-amber-200 leading-relaxed">
-                  <Info className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                <div className="p-4 rounded-2xl bg-[#212121] border border-white/10 flex items-start gap-3 text-xs text-[#dddddd] leading-relaxed">
+                  <Info className="w-4 h-4 text-[#aaaaaa] shrink-0 mt-0.5" />
                   <div>
-                    <p className="font-semibold text-amber-100">
-                      Live YouTube API search key not configured
+                    <p className="font-semibold text-[#f1f1f1]">
+                      Live YouTube search requires an API key
                     </p>
-                    <p className="text-amber-200/85 mt-0.5">
+                    <p className="text-[#aaaaaa] mt-1">
                       Use{" "}
                       <button
                         type="button"
                         onClick={() => setActiveTab("paste")}
-                        className="underline font-semibold text-white"
+                        className="underline font-semibold text-[#f1f1f1]"
                       >
                         Paste Link
                       </button>{" "}
@@ -421,15 +687,15 @@ function PlaylistModalInner({
                       <button
                         type="button"
                         onClick={() => setActiveTab("playlist")}
-                        className="underline font-semibold text-white"
+                        className="underline font-semibold text-[#f1f1f1]"
                       >
                         Add Playlist
                       </button>{" "}
-                      right away, or add{" "}
-                      <code className="px-1 py-0.5 rounded bg-black/30 text-[10px]">
+                      to watch right away, or add{" "}
+                      <code className="px-1.5 py-0.5 rounded bg-black/40 text-[10px] text-[#f1f1f1]">
                         NEXT_PUBLIC_YOUTUBE_API_KEY
                       </code>{" "}
-                      in Vercel environment variables to enable live search.
+                      in Vercel environment variables to enable live YouTube search.
                     </p>
                   </div>
                 </div>
@@ -438,202 +704,203 @@ function PlaylistModalInner({
               {searchError && (
                 <div
                   role="alert"
-                  className="p-3 rounded-xl bg-rose-500/12 border border-rose-500/30 text-xs text-rose-200"
+                  className="p-3.5 rounded-2xl bg-rose-500/12 border border-rose-500/30 text-xs text-rose-200"
                 >
                   {searchError}
                 </div>
               )}
 
-              {/* Live YouTube Data API Results */}
+              {/* Loading Skeleton Feed */}
+              {searching && (
+                <div className="space-y-5 pt-1">
+                  {[0, 1].map((idx) => (
+                    <div key={idx} className="space-y-2.5 animate-pulse">
+                      <div className="w-full aspect-video rounded-xl bg-[#212121]" />
+                      <div className="space-y-1.5 px-0.5">
+                        <div className="h-4 w-4/5 rounded bg-[#212121]" />
+                        <div className="h-3 w-2/5 rounded bg-[#212121]" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* YouTube Mobile 16:9 Result Cards */}
               {apiResults !== null && !searching && (
-                <div className="space-y-2">
+                <div className="space-y-5 pt-1 pb-2">
                   {apiResults.length === 0 ? (
-                    <p className="text-center py-6 text-xs text-[#9ca3b5]">
-                      No YouTube {searchType}s found for &ldquo;{searchQuery.trim()}&rdquo;.
-                    </p>
+                    <div className="rounded-2xl bg-[#212121] border border-white/[0.06] px-6 py-8 text-center space-y-1.5">
+                      <p className="text-sm font-semibold text-[#f1f1f1]">
+                        No results found
+                      </p>
+                      <p className="text-xs text-[#aaaaaa]">
+                        No YouTube {searchType}s matched &ldquo;{searchQuery.trim()}&rdquo;.
+                      </p>
+                    </div>
                   ) : (
-                    apiResults.map((res) => (
-                      <div
-                        key={`${res.kind}_${res.id}`}
-                        className="flex flex-col sm:flex-row sm:items-center gap-3 p-2.5 rounded-xl bg-[#0d0e12]/75 border border-[#242733] hover:border-[#343a4c] transition-colors"
-                      >
-                        <div className="flex items-center gap-3 min-w-0 flex-1">
-                          <div className="relative w-24 aspect-video rounded-lg overflow-hidden bg-[#1e212b] shrink-0">
+                    apiResults.map((res) => {
+                      const relTime = formatRelativeTime(res.publishedAt);
+                      const existing = queue.find((q) => q.id === res.id);
+                      const badgeText = res.isLive
+                        ? "LIVE"
+                        : res.kind === "playlist"
+                        ? "PLAYLIST"
+                        : res.duration || "";
+
+                      return (
+                        <article
+                          key={`${res.kind}_${res.id}`}
+                          className="space-y-2.5"
+                        >
+                          {/* Large 16:9 Thumbnail with Duration / LIVE Badge */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (res.kind === "playlist") {
+                                void handleLoadPlaylistId(res.id, res.title);
+                                return;
+                              }
+                              if (existing) {
+                                onPlayVideo(existing.id);
+                                onClose();
+                                return;
+                              }
+                              const item = createQueueItem(
+                                res.id,
+                                currentUserName,
+                                currentUserId,
+                                {
+                                  title: res.title,
+                                  channel: res.channel,
+                                  duration: res.isLive
+                                    ? "LIVE"
+                                    : res.duration || "YouTube",
+                                  isLive: res.isLive,
+                                }
+                              );
+                              if (onAddVideo(item, true)) {
+                                onClose();
+                              }
+                            }}
+                            className="group relative block w-full aspect-video rounded-xl overflow-hidden bg-[#212121] text-left focus:outline-none focus:ring-2 focus:ring-white/30"
+                          >
                             <img
                               src={res.thumbnail}
                               alt={res.title}
                               onError={(e) => {
                                 e.currentTarget.src = "/images/thumb-video.jpg";
                               }}
-                              className="w-full h-full object-cover"
+                              className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
                             />
-                            {res.kind === "playlist" && (
-                              <span className="absolute bottom-1 right-1 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-black/80 text-[8px] font-bold text-[#e5b869]">
-                                <ListVideo className="w-2.5 h-2.5" />
-                                LIST
+                            {badgeText && (
+                              <span
+                                className={`absolute bottom-2 right-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-semibold tracking-tight ${
+                                  res.isLive
+                                    ? "bg-[#FF0000] text-white"
+                                    : res.kind === "playlist"
+                                    ? "bg-black/85 text-[#f1f1f1]"
+                                    : "bg-black/80 text-white font-mono"
+                                }`}
+                              >
+                                {res.isLive && <Radio className="w-2.5 h-2.5" />}
+                                {res.kind === "playlist" && (
+                                  <ListVideo className="w-3 h-3" />
+                                )}
+                                {badgeText}
                               </span>
                             )}
-                            {res.isLive && (
-                              <span className="absolute top-1 left-1 inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-rose-600/90 text-[8px] font-bold text-white">
-                                <Radio className="w-2 h-2" />
-                                LIVE
-                              </span>
-                            )}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <p className="text-xs sm:text-sm font-semibold text-white line-clamp-2">
-                              {res.title}
-                            </p>
-                            <p className="text-[11px] text-[#9ca3b5] truncate mt-0.5">
-                              {res.channel}
-                            </p>
-                          </div>
-                        </div>
-
-                        {res.kind === "playlist" ? (
-                          <button
-                            type="button"
-                            onClick={() => void handleLoadPlaylistId(res.id, res.title)}
-                            className="h-8 px-3 rounded-lg bg-[#e5b869] hover:bg-[#f0ca82] text-[#0d0e12] text-xs font-bold shrink-0 transition-colors"
-                          >
-                            Load Full Playlist
                           </button>
-                        ) : (
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              disabled={isFull}
-                              onClick={() => {
-                                const item = createQueueItem(
-                                  res.id,
-                                  currentUserName,
-                                  currentUserId,
-                                  {
-                                    title: res.title,
-                                    channel: res.channel,
-                                    duration: res.isLive ? "LIVE" : "YouTube",
-                                    isLive: res.isLive,
-                                  }
-                                );
-                                onAddVideo(item, !currentVideoId);
-                              }}
-                              className="h-8 px-2.5 rounded-lg bg-[#1e212b] hover:bg-[#2a2f3d] border border-[#2d3242] text-xs font-semibold text-white disabled:opacity-45 transition-colors"
-                            >
-                              Add to Room
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isFull && !queue.some((q) => q.id === res.id)}
-                              onClick={() => {
-                                const existing = queue.find((q) => q.id === res.id);
-                                if (existing) {
-                                  onPlayVideo(existing.id);
-                                  onClose();
-                                  return;
-                                }
-                                const item = createQueueItem(
-                                  res.id,
-                                  currentUserName,
-                                  currentUserId,
-                                  {
-                                    title: res.title,
-                                    channel: res.channel,
-                                    duration: res.isLive ? "LIVE" : "YouTube",
-                                    isLive: res.isLive,
-                                  }
-                                );
-                                if (onAddVideo(item, true)) {
-                                  onClose();
-                                }
-                              }}
-                              className="h-8 px-2.5 rounded-lg bg-[#00c8ff] hover:bg-[#24d3ff] text-[#0d0e12] text-xs font-bold transition-colors"
-                            >
-                              Play Now
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    ))
-                  )}
-                </div>
-              )}
 
-              {/* Quick Add Curated Fallback (always visible when no API search results) */}
-              {apiResults === null && (
-                <div className="space-y-2 pt-1">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#687085]">
-                    Quick Add Videos &amp; Live Streams
-                  </p>
-                  {quickCatalogFiltered.map((vid) => (
-                    <div
-                      key={vid.id}
-                      className="flex items-center gap-3 p-2.5 rounded-xl bg-[#0d0e12]/70 border border-[#242733]"
-                    >
-                      <div className="relative w-20 aspect-video rounded-lg overflow-hidden bg-[#1e212b] shrink-0">
-                        <img
-                          src={getYouTubeThumbnail(vid.id)}
-                          alt={vid.title}
-                          onError={(e) => {
-                            e.currentTarget.src =
-                              vid.category === "Music"
-                                ? "/images/thumb-music.jpg"
-                                : "/images/thumb-video.jpg";
-                          }}
-                          className="w-full h-full object-cover"
-                        />
-                        {vid.isLive && (
-                          <span className="absolute top-1 left-1 inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-rose-600/90 text-[8px] font-bold text-white">
-                            <Radio className="w-2 h-2" />
-                            LIVE
-                          </span>
-                        )}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-xs sm:text-sm font-semibold text-white truncate">
-                          {vid.title}
-                        </p>
-                        <p className="text-[11px] text-[#9ca3b5] truncate">
-                          {vid.channel} · {vid.duration}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          disabled={isFull}
-                          onClick={() => {
-                            const item = createQueueItem(
-                              vid.id,
-                              currentUserName,
-                              currentUserId,
-                              vid
-                            );
-                            onAddVideo(item, !currentVideoId);
-                          }}
-                          className="h-8 px-2.5 rounded-lg bg-[#1e212b] hover:bg-[#2a2f3d] border border-[#2d3242] text-xs font-semibold text-white disabled:opacity-45"
-                        >
-                          <Plus className="w-3.5 h-3.5 inline -mt-0.5 mr-0.5" />
-                          Add
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const item = createQueueItem(
-                              vid.id,
-                              currentUserName,
-                              currentUserId,
-                              vid
-                            );
-                            if (onAddVideo(item, true)) {
-                              onClose();
-                            }
-                          }}
-                          className="h-8 px-2.5 rounded-lg bg-[#00c8ff] hover:bg-[#24d3ff] text-[#0d0e12] text-xs font-bold"
-                        >
-                          Play
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                          {/* Title, Channel Metadata & Compact Actions */}
+                          <div className="flex items-start justify-between gap-3 px-0.5">
+                            <div className="min-w-0 flex-1">
+                              <h4 className="text-[15px] font-medium text-[#f1f1f1] leading-snug line-clamp-2">
+                                {res.title}
+                              </h4>
+                              <p className="text-xs text-[#aaaaaa] mt-1 truncate">
+                                {res.channel}
+                                {res.isLive
+                                  ? " · Live now"
+                                  : relTime
+                                  ? ` · ${relTime}`
+                                  : ""}
+                              </p>
+                            </div>
+
+                            {res.kind === "playlist" ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleLoadPlaylistId(res.id, res.title)
+                                }
+                                className="h-8 px-3 rounded-full bg-[#f1f1f1] hover:bg-white text-[#0f0f0f] text-xs font-semibold shrink-0 transition-colors"
+                              >
+                                Load Full Playlist
+                              </button>
+                            ) : (
+                              <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
+                                <button
+                                  type="button"
+                                  disabled={isFull}
+                                  onClick={() => {
+                                    const item = createQueueItem(
+                                      res.id,
+                                      currentUserName,
+                                      currentUserId,
+                                      {
+                                        title: res.title,
+                                        channel: res.channel,
+                                        duration: res.isLive
+                                          ? "LIVE"
+                                          : res.duration || "YouTube",
+                                        isLive: res.isLive,
+                                      }
+                                    );
+                                    onAddVideo(item, !currentVideoId);
+                                  }}
+                                  className="inline-flex items-center gap-1 h-8 px-3 rounded-full bg-[#212121] hover:bg-[#303030] border border-white/10 text-xs font-semibold text-[#f1f1f1] disabled:opacity-45 transition-colors"
+                                >
+                                  <Plus className="w-3.5 h-3.5" />
+                                  <span>Add</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isFull && !existing}
+                                  onClick={() => {
+                                    if (existing) {
+                                      onPlayVideo(existing.id);
+                                      onClose();
+                                      return;
+                                    }
+                                    const item = createQueueItem(
+                                      res.id,
+                                      currentUserName,
+                                      currentUserId,
+                                      {
+                                        title: res.title,
+                                        channel: res.channel,
+                                        duration: res.isLive
+                                          ? "LIVE"
+                                          : res.duration || "YouTube",
+                                        isLive: res.isLive,
+                                      }
+                                    );
+                                    if (onAddVideo(item, true)) {
+                                      onClose();
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1 h-8 px-3.5 rounded-full bg-[#f1f1f1] hover:bg-white text-[#0f0f0f] text-xs font-semibold disabled:opacity-45 transition-colors"
+                                >
+                                  <Play className="w-3 h-3 fill-current" />
+                                  <span>Play</span>
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </article>
+                      );
+                    })
+                  )}
                 </div>
               )}
             </div>

@@ -135,10 +135,25 @@ export interface YouTubeSearchResult {
   channel: string;
   thumbnail: string;
   isLive?: boolean;
+  duration?: string;
+  publishedAt?: string;
+}
+
+function formatIsoDuration(iso: string): string {
+  const match = iso.match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/);
+  if (!match) return "";
+  const hours = Number(match[1] ?? 0);
+  const mins = Number(match[2] ?? 0);
+  const secs = Number(match[3] ?? 0);
+  if (hours > 0) {
+    return `${hours}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }
+  return `${mins}:${String(secs).padStart(2, "0")}`;
 }
 
 /**
  * Fetches live YouTube Data API v3 search results (maxResults=12).
+ * For video searches, performs a batch `videos?part=contentDetails` lookup to attach durations.
  */
 export async function searchYouTubeApi(
   query: string,
@@ -178,10 +193,11 @@ export async function searchYouTubeApi(
         snippet?: {
           title?: string;
           channelTitle?: string;
+          publishedAt?: string;
           liveBroadcastContent?: string;
           thumbnails?: {
-            medium?: { url?: string };
             high?: { url?: string };
+            medium?: { url?: string };
             default?: { url?: string };
           };
         };
@@ -195,19 +211,60 @@ export async function searchYouTubeApi(
       if (!id) continue;
       const snip = item.snippet;
       const thumbnail =
-        snip?.thumbnails?.medium?.url ||
         snip?.thumbnails?.high?.url ||
+        snip?.thumbnails?.medium?.url ||
         snip?.thumbnails?.default?.url ||
         (type === "video" ? getYouTubeThumbnail(id) : "/images/thumb-video.jpg");
 
+      const isLive = type === "video" && snip?.liveBroadcastContent === "live";
       results.push({
         id,
         kind: type,
         title: decodeHtmlEntities(snip?.title || `YouTube ${type} (${id})`),
         channel: decodeHtmlEntities(snip?.channelTitle || "YouTube"),
         thumbnail,
-        isLive: type === "video" && snip?.liveBroadcastContent === "live",
+        isLive,
+        duration: isLive ? "LIVE" : undefined,
+        publishedAt: snip?.publishedAt,
       });
+    }
+
+    // Batch-fetch exact video durations for non-live video results
+    if (type === "video" && results.length > 0) {
+      const ids = results.map((r) => r.id).join(",");
+      try {
+        const durParams = new URLSearchParams({
+          part: "contentDetails",
+          id: ids,
+          key: apiKey,
+        });
+        const durRes = await fetch(
+          `https://www.googleapis.com/youtube/v3/videos?${durParams.toString()}`
+        );
+        if (durRes.ok) {
+          const durData = (await durRes.json()) as {
+            items?: Array<{
+              id?: string;
+              contentDetails?: { duration?: string };
+            }>;
+          };
+          const durMap = new Map<string, string>();
+          for (const entry of durData.items ?? []) {
+            if (!entry.id || !entry.contentDetails?.duration) continue;
+            const formatted = formatIsoDuration(entry.contentDetails.duration);
+            if (formatted && formatted !== "0:00") {
+              durMap.set(entry.id, formatted);
+            }
+          }
+          for (const r of results) {
+            if (!r.isLive && durMap.has(r.id)) {
+              r.duration = durMap.get(r.id);
+            }
+          }
+        }
+      } catch {
+        // Duration lookup is best-effort; keep search results even if it fails
+      }
     }
 
     return { results };
