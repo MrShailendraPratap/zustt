@@ -14,6 +14,7 @@ import {
   setDoc,
   Timestamp,
   updateDoc,
+  where,
   writeBatch,
   type Unsubscribe,
 } from "firebase/firestore";
@@ -49,6 +50,7 @@ export interface SyncedRoomMedia {
   mode: RoomMode;
   tag: RoomTag;
   status: RoomDocStatus;
+  isPrivate: boolean;
 }
 
 export interface RoomMemberPresence {
@@ -78,6 +80,7 @@ export interface RoomDirectoryInfo {
   tag: RoomTag;
   hostName: string;
   status: RoomDocStatus;
+  isPrivate: boolean;
   updatedAt: number;
 }
 
@@ -277,12 +280,85 @@ function mapRoomMedia(raw: Record<string, unknown>, fallbackRoomId = ""): Synced
     mode: safeMode(raw.mode),
     tag: safeTag(raw.tag),
     status: raw.status === "closed" ? "closed" : "active",
+    isPrivate: Boolean(raw.isPrivate),
   };
 }
 
 /**
+ * Deterministic per-room salted PBKDF2-SHA256 hex digest (100,000 iterations) via Web Crypto API.
+ * Used both when creating a private room secret and when proving knowledge of the password on join.
+ */
+export async function hashRoomPassword(password: string, roomId: string): Promise<string> {
+  const cleanRoomId = safeRoomId(roomId);
+  const enc = new TextEncoder();
+  const keyMaterial = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(password.trim()),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
+  );
+  const salt = enc.encode(`zustt-room-v2:${cleanRoomId}`);
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      salt,
+      iterations: 100000,
+      hash: "SHA-256",
+    },
+    keyMaterial,
+    256
+  );
+  return Array.from(new Uint8Array(bits))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/**
+ * Real-time subscription to ALL active rooms in the PII-free/UID-free `roomDirectory` collection.
+ * Closed rooms disappear immediately.
+ */
+export function subscribeToActiveLiveRooms(
+  onUpdate: (rooms: RoomDirectoryInfo[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const db = getFirebaseDb();
+  const q = query(
+    collection(db, "roomDirectory"),
+    where("status", "==", "active"),
+    limit(30)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rooms: RoomDirectoryInfo[] = snap.docs
+        .map((d) => {
+          const raw = d.data() as Record<string, unknown>;
+          const status: RoomDocStatus = raw.status === "closed" ? "closed" : "active";
+          return {
+            roomId: String(raw.roomId ?? d.id),
+            title: String(raw.title ?? `Watch Room #${d.id}`),
+            mode: safeMode(raw.mode),
+            tag: safeTag(raw.tag),
+            hostName: String(raw.hostName ?? "Host"),
+            status,
+            isPrivate: Boolean(raw.isPrivate),
+            updatedAt: toMillis(raw.updatedAt),
+          };
+        })
+        .filter((r) => r.status === "active" && ROOM_ID_RE.test(r.roomId))
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+      onUpdate(rooms);
+    },
+    (err) => {
+      onError?.(err);
+    }
+  );
+}
+
+/**
  * Strictly checks whether a room exists and is still active via the PII-free,
- * UID-free `roomDirectory/{roomId}` doc. NEVER creates a room or exposes UIDs.
+ * UID-free, hash-free `roomDirectory/{roomId}` doc. NEVER creates a room or exposes UIDs/hashes.
  */
 export async function lookupExistingRoom(roomId: string): Promise<LookupRoomResult> {
   const cleanId = safeRoomId(roomId);
@@ -304,6 +380,7 @@ export async function lookupExistingRoom(roomId: string): Promise<LookupRoomResu
         tag: safeTag(raw.tag),
         hostName: String(raw.hostName ?? "Host"),
         status,
+        isPrivate: Boolean(raw.isPrivate),
         updatedAt: toMillis(raw.updatedAt),
       },
     };
@@ -314,17 +391,47 @@ export async function lookupExistingRoom(roomId: string): Promise<LookupRoomResu
 }
 
 /**
+ * Returns true if the caller is already inside `rooms/{roomId}.memberIds` (host or returning member).
+ */
+export async function isAlreadyRoomMemberOrHost(roomId: string): Promise<boolean> {
+  const cleanId = safeRoomId(roomId);
+  if (!cleanId) return false;
+  try {
+    const db = getFirebaseDb();
+    const snap = await getDoc(doc(db, "rooms", cleanId));
+    if (!snap.exists()) return false;
+    const raw = snap.data() as Record<string, unknown>;
+    return raw.status !== "closed";
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Generates a unique 7-digit Room ID checked against Firestore `roomDirectory`
- * with getDoc(), then atomically creates both `rooms/{roomId}` and `roomDirectory/{roomId}`.
+ * with getDoc(), then atomically creates `rooms/{roomId}`, `roomDirectory/{roomId}`,
+ * and (when private) non-readable `rooms/{roomId}/secrets/access`.
  */
 export async function createUniqueFirestoreRoom(
   user: User,
   hostName: string,
-  meta: { title: string; mode: RoomMode; tag: RoomTag }
+  meta: {
+    title: string;
+    mode: RoomMode;
+    tag: RoomTag;
+    isPrivate?: boolean;
+    password?: string;
+  }
 ): Promise<{ ok: true; roomId: string; media: SyncedRoomMedia } | { ok: false; error: string }> {
   const db = getFirebaseDb();
   const safeHostName = safeDisplayName(hostName, user);
   const safeTitle = (meta.title.trim() || `${safeHostName}'s ${meta.mode} Room`).slice(0, 80);
+  const isPrivate = Boolean(meta.isPrivate);
+  const rawPassword = meta.password?.trim() ?? "";
+
+  if (isPrivate && rawPassword.length < 6) {
+    return { ok: false, error: "Private room password must be at least 6 characters." };
+  }
 
   let chosenId = "";
   for (let attempt = 0; attempt < 6; attempt += 1) {
@@ -347,6 +454,7 @@ export async function createUniqueFirestoreRoom(
 
   const mode = safeMode(meta.mode);
   const tag = safeTag(meta.tag);
+  const passwordHash = isPrivate ? await hashRoomPassword(rawPassword, chosenId) : "";
 
   try {
     const batch = writeBatch(db);
@@ -358,6 +466,7 @@ export async function createUniqueFirestoreRoom(
       mode,
       tag,
       status: "active",
+      isPrivate,
       memberIds: [user.uid],
       videoId: "",
       playlistId: "",
@@ -377,9 +486,16 @@ export async function createUniqueFirestoreRoom(
       mode,
       tag,
       hostName: safeHostName,
+      isPrivate,
       status: "active",
       updatedAt: serverTimestamp(),
     });
+    if (isPrivate && passwordHash) {
+      batch.set(doc(db, "rooms", chosenId, "secrets", "access"), {
+        passwordHash,
+        updatedAt: serverTimestamp(),
+      });
+    }
     await batch.commit();
     return {
       ok: true,
@@ -401,6 +517,7 @@ export async function createUniqueFirestoreRoom(
         mode,
         tag,
         status: "active",
+        isPrivate,
       },
     };
   } catch (err) {
@@ -412,13 +529,15 @@ export async function createUniqueFirestoreRoom(
 /**
  * Joins an EXISTING active Firestore room (`rooms/{roomId}`).
  * First checks PII-free `roomDirectory/{roomId}` and NEVER creates a new room.
- * Only reads `rooms/{roomId}` after membership is confirmed/added.
+ * If the room is private and caller is not already a member/host, returns `password_required`
+ * WITHOUT adding them to `memberIds` or `members`.
  */
 export async function joinExistingRoom(
   roomId: string,
   user: User
 ): Promise<
   | { ok: true; media: SyncedRoomMedia }
+  | { ok: false; reason: "password_required"; info: RoomDirectoryInfo }
   | { ok: false; reason: "not_found" | "closed" | "error" }
 > {
   const cleanId = safeRoomId(roomId);
@@ -433,7 +552,7 @@ export async function joinExistingRoom(
   const ref = doc(db, "rooms", cleanId);
 
   try {
-    // Returning member / host path (already in memberIds)
+    // Returning member / host path (already in memberIds — host skips password!)
     const snap = await getDoc(ref);
     if (!snap.exists()) return { ok: false, reason: "not_found" };
     const media = mapRoomMedia(snap.data() as Record<string, unknown>, cleanId);
@@ -450,7 +569,12 @@ export async function joinExistingRoom(
     }
   }
 
-  // First-time join path: append caller UID to memberIds, then read room state
+  // Non-member attempting to enter a private room: block immediately before writing memberIds
+  if (lookup.info.isPrivate) {
+    return { ok: false, reason: "password_required", info: lookup.info };
+  }
+
+  // Public room first-time join path: append caller UID to memberIds, then read room state
   try {
     await updateDoc(ref, {
       memberIds: arrayUnion(user.uid),
@@ -463,6 +587,66 @@ export async function joinExistingRoom(
     return { ok: true, media };
   } catch (err) {
     console.warn("Unable to join existing room:", err);
+    return { ok: false, reason: "error" };
+  }
+}
+
+/**
+ * Verifies a private room password atomically via `joinProofs/{uid}` inside Firestore Rules
+ * (the client never reads `passwordHash`), then adds the caller to `rooms/{roomId}.memberIds`.
+ */
+export async function joinPrivateRoomWithPassword(
+  roomId: string,
+  user: User,
+  password: string
+): Promise<
+  | { ok: true; media: SyncedRoomMedia }
+  | { ok: false; reason: "wrong_password" | "not_found" | "closed" | "error" }
+> {
+  const cleanId = safeRoomId(roomId);
+  if (!cleanId) return { ok: false, reason: "not_found" };
+
+  const lookup = await lookupExistingRoom(cleanId);
+  if (lookup.status === "missing") return { ok: false, reason: "not_found" };
+  if (lookup.status === "closed") return { ok: false, reason: "closed" };
+  if (lookup.status === "error") return { ok: false, reason: "error" };
+
+  const db = getFirebaseDb();
+  const roomRef = doc(db, "rooms", cleanId);
+  const hash = await hashRoomPassword(password, cleanId);
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, "rooms", cleanId, "joinProofs", user.uid), {
+      uid: user.uid,
+      hash,
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(roomRef, {
+      memberIds: arrayUnion(user.uid),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (err: unknown) {
+    const code =
+      err && typeof err === "object" && "code" in err
+        ? String((err as { code?: unknown }).code)
+        : "";
+    if (code === "permission-denied") {
+      return { ok: false, reason: "wrong_password" };
+    }
+    console.warn("Private room join failed:", err);
+    return { ok: false, reason: "error" };
+  }
+
+  try {
+    const snap = await getDoc(roomRef);
+    if (!snap.exists()) return { ok: false, reason: "not_found" };
+    const media = mapRoomMedia(snap.data() as Record<string, unknown>, cleanId);
+    if (media.status === "closed") return { ok: false, reason: "closed" };
+    return { ok: true, media };
+  } catch (err) {
+    console.warn("Private room read after unlock failed:", err);
     return { ok: false, reason: "error" };
   }
 }
@@ -536,14 +720,32 @@ export async function hostRemoveRoomMember(
   if (!cleanId || !targetUid) return false;
   const db = getFirebaseDb();
 
+  let resolvedSeat = seatIndex;
+  try {
+    const memberSnap = await getDoc(doc(db, "rooms", cleanId, "members", targetUid));
+    if (memberSnap.exists()) {
+      const rawSeat = (memberSnap.data() as Record<string, unknown>).seatIndex;
+      if (typeof rawSeat === "number" && Number.isInteger(rawSeat)) {
+        resolvedSeat = rawSeat;
+      }
+    }
+  } catch {
+    // Use passed seatIndex if fresh read fails
+  }
+
   const commitRemove = async (includeSeatDelete: boolean, includeMemberDelete: boolean) => {
     const batch = writeBatch(db);
-    if (includeSeatDelete && seatIndex !== null && seatIndex >= 0 && seatIndex <= 11) {
-      batch.delete(doc(db, "rooms", cleanId, "seats", String(seatIndex)));
+    if (includeSeatDelete && resolvedSeat !== null && resolvedSeat >= 0 && resolvedSeat <= 11) {
+      batch.delete(doc(db, "rooms", cleanId, "seats", String(resolvedSeat)));
     }
     if (includeMemberDelete) {
       batch.delete(doc(db, "rooms", cleanId, "members", targetUid));
     }
+    batch.delete(doc(db, "rooms", cleanId, "joinProofs", targetUid));
+    batch.set(doc(db, "rooms", cleanId, "bans", targetUid), {
+      uid: targetUid,
+      bannedAt: serverTimestamp(),
+    });
     batch.update(doc(db, "rooms", cleanId), {
       memberIds: arrayRemove(targetUid),
       updatedAt: serverTimestamp(),
@@ -552,10 +754,10 @@ export async function hostRemoveRoomMember(
   };
 
   try {
-    await commitRemove(seatIndex !== null && seatIndex >= 0 && seatIndex <= 11, true);
+    await commitRemove(resolvedSeat !== null && resolvedSeat >= 0 && resolvedSeat <= 11, true);
     return true;
   } catch {
-    if (seatIndex !== null && seatIndex >= 0 && seatIndex <= 11) {
+    if (resolvedSeat !== null && resolvedSeat >= 0 && resolvedSeat <= 11) {
       try {
         await commitRemove(false, true);
         return true;

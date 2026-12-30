@@ -124,6 +124,7 @@
         "mode": { "type": "string", "enum": ["Normal", "Auction", "Video", "Games"] },
         "tag": { "type": "string", "enum": ["Friends", "Music", "Game", "Chats"] },
         "status": { "type": "string", "enum": ["active", "closed"] },
+        "isPrivate": { "type": "boolean" },
         "closedAt": { "type": "string", "format": "date-time" },
         "memberIds": {
           "type": "array",
@@ -271,7 +272,7 @@
     },
     "RoomDirectory": {
       "title": "Public Room Active/Closed Directory Entry",
-      "description": "PII-free and UID-free metadata document used to validate room existence and active/closed status before joining rooms/{roomId}.",
+      "description": "PII-free, UID-free, and hash-free metadata document used to list active live rooms and validate status/privacy before joining rooms/{roomId}.",
       "type": "object",
       "properties": {
         "roomId": { "type": "string", "maxLength": 32, "pattern": "^[a-zA-Z0-9_-]{7,32}$" },
@@ -279,10 +280,42 @@
         "mode": { "type": "string", "enum": ["Normal", "Auction", "Video", "Games"] },
         "tag": { "type": "string", "enum": ["Friends", "Music", "Game", "Chats"] },
         "hostName": { "type": "string", "maxLength": 100 },
+        "isPrivate": { "type": "boolean" },
         "status": { "type": "string", "enum": ["active", "closed"] },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["roomId", "title", "mode", "tag", "hostName", "status", "updatedAt"]
+      "required": ["roomId", "title", "mode", "tag", "hostName", "isPrivate", "status", "updatedAt"]
+    },
+    "RoomSecret": {
+      "title": "Non-Readable Private Room Password Secret",
+      "description": "Write-only PBKDF2-SHA256 hash stored at rooms/{roomId}/secrets/access; never readable by any client.",
+      "type": "object",
+      "properties": {
+        "passwordHash": { "type": "string", "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["passwordHash", "updatedAt"]
+    },
+    "RoomJoinProof": {
+      "title": "Private Room Password Verification Proof",
+      "description": "Write-only PBKDF2-SHA256 hash proof submitted atomically when joining a private room; never readable by any client.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "hash": { "type": "string", "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "hash", "updatedAt"]
+    },
+    "RoomBan": {
+      "title": "Room Ban Entry",
+      "description": "Host-managed ban record preventing kicked users from rejoining a room.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "bannedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "bannedAt"]
     },
     "RoomSignal": {
       "title": "WebRTC Voice Signaling Message",
@@ -317,11 +350,23 @@
     },
     "/roomDirectory/{roomId}": {
       "schema": "RoomDirectory",
-      "description": "PII-free and UID-free room status lookup document (exact ID get only, list denied)."
+      "description": "PII-free, UID-free, and hash-free active room listing (status == 'active', limit 1..30) and exact ID lookup."
     },
     "/rooms/{roomId}": {
       "schema": "RoomMedia",
-      "description": "Watch Room playback/playlist/quality state with host-only controls, host member removal, and member-only read ACL."
+      "description": "Watch Room playback/playlist/quality state with host-only controls, host member removal/bans, cryptographic private-room join gating, and member-only read ACL."
+    },
+    "/rooms/{roomId}/secrets/{secretId}": {
+      "schema": "RoomSecret",
+      "description": "Non-readable private room PBKDF2-SHA256 hash stored at /rooms/{roomId}/secrets/access."
+    },
+    "/rooms/{roomId}/joinProofs/{uid}": {
+      "schema": "RoomJoinProof",
+      "description": "Write-only password proof submitted atomically with room self-join; host-deletable for cleanup."
+    },
+    "/rooms/{roomId}/bans/{uid}": {
+      "schema": "RoomBan",
+      "description": "Host-managed ban list preventing kicked users from rejoining."
     },
     "/rooms/{roomId}/members/{uid}": {
       "schema": "RoomMember",

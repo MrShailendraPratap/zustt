@@ -53,7 +53,7 @@ function CreateRoomForm({
 
   const [title, setTitle] = useState("");
   const [hasPassword, setHasPassword] = useState(false);
-  const [pin, setPin] = useState("2222");
+  const [pin, setPin] = useState("");
   const [mode, setMode] = useState<RoomMode>(initialMode ?? "Video");
   const [tag, setTag] = useState<RoomTag>("Friends");
   const [creating, setCreating] = useState(false);
@@ -62,9 +62,9 @@ function CreateRoomForm({
     e.preventDefault();
     if (creating) return;
 
-    const cleanPin = pin.replace(/\D/g, "").slice(0, 4);
-    if (hasPassword && cleanPin.length !== 4) {
-      showToast("Please enter a valid 4-digit PIN.", "warning");
+    const cleanPassword = pin.trim();
+    if (hasPassword && cleanPassword.length < 6) {
+      showToast("Please enter a password of at least 6 characters.", "warning");
       return;
     }
 
@@ -84,6 +84,8 @@ function CreateRoomForm({
       title: finalTitle,
       mode,
       tag,
+      isPrivate: hasPassword,
+      password: hasPassword ? cleanPassword : "",
     });
 
     if (!cloudRes.ok) {
@@ -100,7 +102,7 @@ function CreateRoomForm({
       mode,
       tag,
       hasPassword,
-      pin: hasPassword ? cleanPin : "2222",
+      pin: "",
     });
 
     setCreating(false);
@@ -170,17 +172,17 @@ function CreateRoomForm({
             />
           </div>
 
-          {/* Password toggle + PIN */}
+          {/* Private Room toggle + password */}
           <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-white/10 p-3.5 space-y-3">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <Lock className="w-4 h-4 text-amber-500" />
                 <div>
                   <p className="text-sm font-semibold text-slate-800 dark:text-white">
-                    Password Protection
+                    Private Room
                   </p>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Require a 4-digit PIN to enter
+                    Require a password to enter
                   </p>
                 </div>
               </div>
@@ -188,7 +190,7 @@ function CreateRoomForm({
                 type="button"
                 role="switch"
                 aria-checked={hasPassword}
-                aria-label="Toggle room password"
+                aria-label="Toggle private room password"
                 onClick={() => setHasPassword((prev) => !prev)}
                 className={`relative w-11 h-6 rounded-full transition-colors duration-200 ${
                   hasPassword ? "bg-sky-500" : "bg-slate-300 dark:bg-slate-600"
@@ -203,21 +205,21 @@ function CreateRoomForm({
             </div>
 
             {hasPassword && (
-              <div className="pt-2.5 border-t border-slate-200 dark:border-white/10 flex items-center justify-between gap-4">
+              <div className="pt-2.5 border-t border-slate-200 dark:border-white/10 flex items-center justify-between gap-3">
                 <label
                   htmlFor="create-room-pin"
-                  className="text-xs text-slate-600 dark:text-slate-300 font-semibold"
+                  className="text-xs text-slate-600 dark:text-slate-300 font-semibold shrink-0"
                 >
-                  4-Digit PIN
+                  Password
                 </label>
                 <input
                   id="create-room-pin"
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={4}
+                  type="password"
+                  maxLength={64}
                   value={pin}
-                  onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
-                  className="w-28 h-10 px-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-white/15 focus:border-sky-500 focus:outline-none text-center font-mono text-base tracking-[0.3em] text-slate-900 dark:text-cyan-300"
+                  onChange={(e) => setPin(e.target.value)}
+                  placeholder="Min 6 chars"
+                  className="flex-1 max-w-[190px] h-10 px-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-white/15 focus:border-sky-500 focus:outline-none text-sm text-slate-900 dark:text-cyan-300"
                 />
               </div>
             )}

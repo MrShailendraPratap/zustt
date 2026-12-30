@@ -28,6 +28,7 @@ import {
   getGuestDisplayLabel,
   hostRemoveRoomMember,
   joinExistingRoom,
+  joinPrivateRoomWithPassword,
   leaveRoomMember,
   leaveRoomSeat,
   publishRoomPlayback,
@@ -45,6 +46,7 @@ import {
   updateRoomSeatSpeaking,
   upsertRoomMember,
   type RoomActor,
+  type RoomDirectoryInfo,
   type RoomMemberPresence,
 } from "@/lib/room-sync";
 import { RoomVoiceMesh } from "@/lib/webrtc-voice";
@@ -106,7 +108,11 @@ export function RoomView() {
   const { user, userProfile } = useAuth();
 
   const [roomAuthUser, setRoomAuthUser] = useState<User | null>(null);
-  const [joinStatus, setJoinStatus] = useState<"checking" | "joined" | "error">("checking");
+  const [joinStatus, setJoinStatus] = useState<
+    "checking" | "password_required" | "joined" | "error"
+  >("checking");
+  const [passwordGateInfo, setPasswordGateInfo] = useState<RoomDirectoryInfo | null>(null);
+  const [unlockNonce, setUnlockNonce] = useState(0);
   const [playlistOpen, setPlaylistOpen] = useState(false);
   const [pickerTab, setPickerTab] = useState<PickerTab>("search");
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -334,6 +340,11 @@ export function RoomView() {
       if (cancelled || attemptId !== joinAttemptIdRef.current) return;
 
       if (!joinRes.ok) {
+        if (joinRes.reason === "password_required") {
+          setPasswordGateInfo(joinRes.info);
+          setJoinStatus("password_required");
+          return;
+        }
         setJoinStatus("error");
         const errorMsg =
           joinRes.reason === "not_found" || joinRes.reason === "closed"
@@ -344,6 +355,7 @@ export function RoomView() {
         return;
       }
 
+      setPasswordGateInfo(null);
       joinedSuccessfully = true;
       const initialMedia = joinRes.media;
       const syncKey = `${authUser.uid}:${roomId}`;
@@ -365,6 +377,7 @@ export function RoomView() {
         title: initialMedia.title,
         mode: initialMedia.mode,
         tag: initialMedia.tag,
+        hasPassword: Boolean(initialMedia.isPrivate),
       });
 
       setCloudSyncState({
@@ -450,7 +463,22 @@ export function RoomView() {
           lastPlaybackFpRef.current = fp;
           applyRemoteRoomMedia(roomId, latestQueueRef.current, nextPlayback);
         },
-        handleRoomClosedByHost
+        handleRoomClosedByHost,
+        (err) => {
+          const code =
+            err && typeof err === "object" && "code" in err
+              ? String((err as { code?: unknown }).code)
+              : "";
+          if (code === "permission-denied" && !explicitlyLeavingRef.current && !cancelled) {
+            explicitlyLeavingRef.current = true;
+            voiceMeshRef.current?.destroy();
+            voiceMeshRef.current = null;
+            seatedStateRef.current = { peerUids: [], amISeated: false };
+            mySeatIndexRef.current = null;
+            showToast("You were removed from the room", "warning");
+            router.replace("/");
+          }
+        }
       );
 
       unsubQueue = subscribeToRoomQueue(roomId, (remoteQueue) => {
@@ -508,12 +536,12 @@ export function RoomView() {
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hydrated, roomId, user?.uid]);
+  }, [hydrated, roomId, user?.uid, unlockNonce]);
 
-  // WebRTC peer-to-peer audio mesh lifecycle (persists across StrictMode & re-syncs seated peers)
+  // WebRTC peer-to-peer audio mesh lifecycle (persists across StrictMode & only mounts after room unlock/join)
   const activeUid = activeUser?.uid ?? "";
   useEffect(() => {
-    if (!hydrated || !roomId || !activeUid) return;
+    if (!hydrated || !roomId || !activeUid || joinStatus !== "joined") return;
 
     const mesh = new RoomVoiceMesh({
       roomId,
@@ -546,12 +574,47 @@ export function RoomView() {
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hydrated, roomId, activeUid, showToast]);
+  }, [hydrated, roomId, activeUid, joinStatus, showToast]);
 
   // Mirror local speaker mute/volume into WebRTC remote audio elements
   useEffect(() => {
     voiceMeshRef.current?.setSpeaker(state.audio.voiceMuted, state.audio.voiceVolume);
   }, [state.audio.voiceMuted, state.audio.voiceVolume]);
+
+  if (joinStatus === "password_required" && passwordGateInfo) {
+    return (
+      <div className="min-h-screen bg-gradient-to-b from-sky-50 via-white to-slate-50 dark:from-[#0B132B] dark:via-[#0E1730] dark:to-[#090F22] flex items-center justify-center p-6">
+        <PinPromptModal
+          open
+          roomTitle={passwordGateInfo.title}
+          onClose={() => router.replace("/")}
+          onVerifyPassword={async (password) => {
+            const authUser =
+              activeUser ??
+              (await ensureRoomAuthUser((msg) => showToast(msg, "warning")));
+            if (!authUser) return false;
+            const res = await joinPrivateRoomWithPassword(
+              passwordGateInfo.roomId,
+              authUser,
+              password
+            );
+            if (res.ok) return true;
+            if (res.reason === "not_found" || res.reason === "closed") {
+              showToast("Room not found or has ended", "error");
+              router.replace("/");
+            }
+            return false;
+          }}
+          onUnlock={() => {
+            unlockRoom(passwordGateInfo.roomId);
+            setPasswordGateInfo(null);
+            setJoinStatus("checking");
+            setUnlockNonce((n) => n + 1);
+          }}
+        />
+      </div>
+    );
+  }
 
   if (!hydrated || joinStatus !== "joined" || !room) {
     return (
@@ -569,11 +632,6 @@ export function RoomView() {
       </div>
     );
   }
-
-  const needsPin =
-    room.settings.hasPassword &&
-    !isHost &&
-    !state.unlockedRoomIds.includes(room.id);
 
   const bannerDismissed = state.dismissedBannerRoomIds.includes(room.id);
   const themeClass = THEME_CLASS[room.settings.theme] ?? "room-theme-brief";
@@ -1336,17 +1394,6 @@ export function RoomView() {
         onClose={() => setReportOpen(false)}
         roomId={room.id}
         onShowToast={showToast}
-      />
-
-      <PinPromptModal
-        open={needsPin}
-        roomTitle={room.settings.title}
-        expectedPin={room.settings.pin}
-        onClose={handleRequestExit}
-        onUnlock={() => {
-          unlockRoom(room.id);
-          showToast("Room unlocked!", "success");
-        }}
       />
 
       {/* Host End Room Confirmation Modal */}

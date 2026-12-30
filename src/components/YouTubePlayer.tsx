@@ -13,6 +13,8 @@ import {
   Volume2,
   VolumeX,
   Lock,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
 import type { PlaybackQuality, PlaybackState, VideoItem } from "@/types/room";
 
@@ -136,12 +138,14 @@ export function YouTubePlayer({
   onNext,
   onOpenVolume,
 }: YouTubePlayerProps) {
+  const playerContainerRef = useRef<HTMLDivElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<YTPlayerInstance | null>(null);
   const loadedSourceKeyRef = useRef<string | null>(null);
   const lastReportedTimeRef = useRef<number>(0);
   const lastReportedAtRef = useRef<number>(0);
   const [playerReady, setPlayerReady] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
   const controlsLocked = isSyncedRoom && !isHost;
 
@@ -480,6 +484,90 @@ export function YouTubePlayer({
     }
   }, [volume, muted, playerReady]);
 
+  // Sync fullscreen state across Escape key, native exit, and button toggles
+  useEffect(() => {
+    const syncFs = () => {
+      const doc = document as Document & {
+        webkitFullscreenElement?: Element | null;
+      };
+      const active = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
+      setIsFullscreen(active);
+      if (!active) {
+        try {
+          screen.orientation?.unlock?.();
+        } catch {
+          // ignore unsupported orientation unlock
+        }
+      }
+    };
+    document.addEventListener("fullscreenchange", syncFs);
+    document.addEventListener("webkitfullscreenchange", syncFs);
+    return () => {
+      document.removeEventListener("fullscreenchange", syncFs);
+      document.removeEventListener("webkitfullscreenchange", syncFs);
+    };
+  }, []);
+
+  const handleToggleFullscreen = async () => {
+    const el = playerContainerRef.current as
+      | (HTMLDivElement & {
+          webkitRequestFullscreen?: () => Promise<void> | void;
+          msRequestFullscreen?: () => Promise<void> | void;
+        })
+      | null;
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+      msExitFullscreen?: () => Promise<void> | void;
+    };
+
+    const active = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
+
+    if (active) {
+      try {
+        if (doc.exitFullscreen) {
+          await doc.exitFullscreen();
+        } else if (doc.webkitExitFullscreen) {
+          await doc.webkitExitFullscreen();
+        } else if (doc.msExitFullscreen) {
+          await doc.msExitFullscreen();
+        }
+      } catch {
+        // ignore exit errors
+      }
+      try {
+        screen.orientation?.unlock?.();
+      } catch {
+        // ignore unsupported browsers
+      }
+      return;
+    }
+
+    if (!el) return;
+    try {
+      if (el.requestFullscreen) {
+        await el.requestFullscreen();
+      } else if (el.webkitRequestFullscreen) {
+        await el.webkitRequestFullscreen();
+      } else if (el.msRequestFullscreen) {
+        await el.msRequestFullscreen();
+      }
+    } catch {
+      // ignore if fullscreen is blocked
+    }
+
+    try {
+      const orientation = screen.orientation as ScreenOrientation & {
+        lock?: (mode: "landscape" | "portrait" | "any") => Promise<void>;
+      };
+      if (orientation?.lock) {
+        await orientation.lock("landscape");
+      }
+    } catch {
+      // browsers that don't support orientation lock still rotate naturally
+    }
+  };
+
   const fallbackEmbedSrc = hasNativePlaylist && activePlaylistId
     ? `https://www.youtube.com/embed/videoseries?list=${encodeURIComponent(
         activePlaylistId
@@ -495,7 +583,10 @@ export function YouTubePlayer({
   return (
     <div className="rounded-3xl bg-white dark:bg-[#0E1730] border border-slate-200 dark:border-white/10 overflow-hidden shadow-[0_8px_20px_-4px_rgba(15,23,42,0.14)]">
       {/* Player Stage */}
-      <div className="relative aspect-video w-full bg-slate-900">
+      <div
+        ref={playerContainerRef}
+        className="youtube-player-stage relative aspect-video w-full bg-slate-900"
+      >
         {hasAnyMedia ? (
           <>
             <div
@@ -550,6 +641,27 @@ export function YouTubePlayer({
             )}
           </div>
         )}
+
+        {/* Fullscreen & Landscape Rotate Button — accessible to ALL members above non-host shield */}
+        <button
+          type="button"
+          onClick={() => void handleToggleFullscreen()}
+          aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen and rotate"}
+          title={isFullscreen ? "Exit Fullscreen" : "Fullscreen / Rotate"}
+          className="absolute bottom-3 right-3 z-20 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full bg-slate-950/75 hover:bg-slate-900/90 backdrop-blur-md border border-white/25 text-white text-[11px] font-bold shadow-lg active:scale-95 transition-all"
+        >
+          {isFullscreen ? (
+            <>
+              <Minimize2 className="w-3.5 h-3.5 text-cyan-300" />
+              <span className="hidden sm:inline">Exit</span>
+            </>
+          ) : (
+            <>
+              <Maximize2 className="w-3.5 h-3.5 text-cyan-300" />
+              <span className="hidden sm:inline">Fullscreen</span>
+            </>
+          )}
+        </button>
       </div>
 
       {/* Synced Playback Control Bar */}

@@ -5,13 +5,16 @@ import { X, Hash, Loader2, LogIn } from "lucide-react";
 import {
   ensureRoomAuthUser,
   extractRoomIdFromInput,
+  isAlreadyRoomMemberOrHost,
   lookupExistingRoom,
+  type RoomDirectoryInfo,
 } from "@/lib/room-sync";
 
 interface JoinRoomModalProps {
   open: boolean;
   onClose: () => void;
   onJoinedRoom: (roomId: string) => void;
+  onRequirePassword?: (info: RoomDirectoryInfo) => void;
   onShowToast: (
     message: string,
     tone?: "info" | "success" | "warning" | "error"
@@ -22,6 +25,7 @@ export function JoinRoomModal({
   open,
   onClose,
   onJoinedRoom,
+  onRequirePassword,
   onShowToast,
 }: JoinRoomModalProps) {
   if (!open) return null;
@@ -29,6 +33,7 @@ export function JoinRoomModal({
     <JoinRoomForm
       onClose={onClose}
       onJoinedRoom={onJoinedRoom}
+      onRequirePassword={onRequirePassword}
       onShowToast={onShowToast}
     />
   );
@@ -37,6 +42,7 @@ export function JoinRoomModal({
 function JoinRoomForm({
   onClose,
   onJoinedRoom,
+  onRequirePassword,
   onShowToast,
 }: Omit<JoinRoomModalProps, "open">) {
   const [input, setInput] = useState("");
@@ -68,6 +74,17 @@ function JoinRoomForm({
         onShowToast("Room not found or has ended", "error");
         setLoading(false);
         return;
+      }
+
+      if (result.info.isPrivate) {
+        const alreadyMember = await isAlreadyRoomMemberOrHost(roomId);
+        if (!alreadyMember && onRequirePassword) {
+          setInput("");
+          setLoading(false);
+          onClose();
+          onRequirePassword(result.info);
+          return;
+        }
       }
 
       setInput("");

@@ -7,7 +7,6 @@ import {
   Plus,
   X,
   Lock,
-  Users,
   BookOpen,
   MessageSquare,
   Compass,
@@ -30,7 +29,11 @@ import { PinPromptModal } from "@/components/PinPromptModal";
 import {
   ensureRoomAuthUser,
   extractRoomIdFromInput,
+  isAlreadyRoomMemberOrHost,
+  joinPrivateRoomWithPassword,
   lookupExistingRoom,
+  subscribeToActiveLiveRooms,
+  type RoomDirectoryInfo,
 } from "@/lib/room-sync";
 
 type ShellTab = "zustt" | "study" | "chats" | "discover" | "me";
@@ -91,10 +94,36 @@ export function LobbyView() {
   const [createInitialMode, setCreateInitialMode] = useState<RoomMode>("Video");
   const [searchOpen, setSearchOpen] = useState(false);
   const [pendingPinRoom, setPendingPinRoom] = useState<Room | null>(null);
+  const [pendingPasswordRoom, setPendingPasswordRoom] = useState<RoomDirectoryInfo | null>(null);
+  const [liveRooms, setLiveRooms] = useState<RoomDirectoryInfo[]>([]);
 
   const mobileProfileMenuRef = useRef<HTMLDivElement>(null);
   const desktopProfileMenuRef = useRef<HTMLDivElement>(null);
   const checkedRoomParamRef = useRef<string | null>(null);
+
+  // Real-time subscription to active Firestore rooms ONLY (never mock/sample rooms)
+  useEffect(() => {
+    let cancelled = false;
+    let unsub: (() => void) | null = null;
+
+    void (async () => {
+      const authUser = user ?? (await ensureRoomAuthUser());
+      if (cancelled || !authUser) return;
+      unsub = subscribeToActiveLiveRooms(
+        (rooms) => {
+          if (!cancelled) setLiveRooms(rooms);
+        },
+        () => {
+          if (!cancelled) setLiveRooms([]);
+        }
+      );
+    })();
+
+    return () => {
+      cancelled = true;
+      unsub?.();
+    };
+  }, [user]);
 
   useEffect(() => {
     if (!profileMenuOpen) return;
@@ -140,6 +169,15 @@ export function LobbyView() {
       const res = await lookupExistingRoom(cleanId);
       if (cancelled) return;
       if (res.status === "active") {
+        if (res.info.isPrivate) {
+          const alreadyMember = await isAlreadyRoomMemberOrHost(cleanId);
+          if (cancelled) return;
+          if (!alreadyMember) {
+            window.history.replaceState(null, "", "/");
+            setPendingPasswordRoom(res.info);
+            return;
+          }
+        }
         router.replace(`/room/${encodeURIComponent(cleanId)}`);
         return;
       }
@@ -284,6 +322,24 @@ export function LobbyView() {
       return;
     }
     router.push(`/room/${room.id}`);
+  };
+
+  const handleClickLiveRoom = async (info: RoomDirectoryInfo) => {
+    if (!info.isPrivate) {
+      router.push(`/room/${info.roomId}`);
+      return;
+    }
+    const authUser = user ?? (await ensureRoomAuthUser((msg) => showToast(msg, "warning")));
+    if (!authUser) {
+      showToast("Please sign in to join this private room.", "error");
+      return;
+    }
+    const alreadyMember = await isAlreadyRoomMemberOrHost(info.roomId);
+    if (alreadyMember) {
+      router.push(`/room/${info.roomId}`);
+      return;
+    }
+    setPendingPasswordRoom(info);
   };
 
   const openRoomModal = (room: Room, idx = 0) => {
@@ -1161,56 +1217,63 @@ export function LobbyView() {
                 </div>
               </div>
 
-              {/* Live Active Rooms Grid */}
-              <div className="space-y-4 pt-1">
-                <div className="flex items-center justify-between">
-                  <h3 className="font-display text-xl font-bold text-slate-900 dark:text-white">
-                    Live Rooms
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={() => switchTab("study")}
-                    className="text-xs font-bold text-blue-600 dark:text-cyan-400 hover:underline"
-                  >
-                    View all →
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 min-[860px]:grid-cols-2 gap-3.5 xl:gap-4">
-                  {state.rooms.slice(0, 4).map((room, idx) => (
+              {/* Live Active Rooms Grid — hidden completely when 0 active rooms exist */}
+              {liveRooms.length > 0 && (
+                <div className="space-y-4 pt-1">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-display text-xl font-bold text-slate-900 dark:text-white">
+                      Live Rooms
+                    </h3>
                     <button
-                      key={room.id}
                       type="button"
-                      onClick={() => openRoomModal(room, idx)}
-                      className="text-left cursor-pointer rounded-3xl p-5 text-white shadow-[0_10px_25px_-5px_rgba(15,23,42,0.12)] hover:-translate-y-1 transition-all flex items-center justify-between gap-3"
-                      style={{
-                        background: STUDY_GRADIENTS[idx % STUDY_GRADIENTS.length],
-                      }}
+                      onClick={() => switchTab("study")}
+                      className="text-xs font-bold text-blue-600 dark:text-cyan-400 hover:underline"
                     >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider bg-white/20 px-2.5 py-0.5 rounded-full">
-                            <Users className="w-3 h-3" />
-                            {room.viewerCount} Online
-                          </span>
-                          {room.settings.hasPassword && (
-                            <Lock className="w-3.5 h-3.5 text-amber-200" />
-                          )}
-                        </div>
-                        <h4 className="font-display text-lg font-bold mt-2 truncate">
-                          {room.settings.title}
-                        </h4>
-                        <p className="text-xs text-white/85 mt-0.5 truncate">
-                          Host: {room.hostName} • {room.settings.mode} • ID: {room.id}
-                        </p>
-                      </div>
-                      <span className="text-4xl sm:text-5xl shrink-0 select-none">
-                        {STUDY_EMOJIS[idx % STUDY_EMOJIS.length]}
-                      </span>
+                      View all →
                     </button>
-                  ))}
+                  </div>
+
+                  <div className="grid grid-cols-1 min-[860px]:grid-cols-2 gap-3.5 xl:gap-4">
+                    {liveRooms.slice(0, 4).map((liveRoom, idx) => (
+                      <button
+                        key={liveRoom.roomId}
+                        type="button"
+                        onClick={() => void handleClickLiveRoom(liveRoom)}
+                        className="text-left cursor-pointer rounded-3xl p-5 text-white shadow-[0_10px_25px_-5px_rgba(15,23,42,0.12)] hover:-translate-y-1 transition-all flex items-center justify-between gap-3"
+                        style={{
+                          background: STUDY_GRADIENTS[idx % STUDY_GRADIENTS.length],
+                        }}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider bg-white/20 px-2.5 py-0.5 rounded-full">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-300 animate-pulse" />
+                              LIVE
+                            </span>
+                            {liveRoom.isPrivate && (
+                              <span
+                                title="Private room — password required"
+                                className="inline-flex items-center justify-center w-6 h-5 rounded-full bg-amber-300/25 border border-amber-200/40"
+                              >
+                                <Lock className="w-3 h-3 text-amber-200" />
+                              </span>
+                            )}
+                          </div>
+                          <h4 className="font-display text-lg font-bold mt-2 truncate">
+                            {liveRoom.title}
+                          </h4>
+                          <p className="text-xs text-white/85 mt-0.5 truncate">
+                            Host: {liveRoom.hostName} • {liveRoom.mode} • ID: {liveRoom.roomId}
+                          </p>
+                        </div>
+                        <span className="text-4xl sm:text-5xl shrink-0 select-none">
+                          {STUDY_EMOJIS[idx % STUDY_EMOJIS.length]}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
             </section>
           )}
 
@@ -1786,6 +1849,7 @@ export function LobbyView() {
         open={joinOpen}
         onClose={() => setJoinOpen(false)}
         onJoinedRoom={(id) => router.push(`/room/${id}`)}
+        onRequirePassword={(info) => setPendingPasswordRoom(info)}
         onShowToast={showToast}
       />
 
@@ -1794,6 +1858,37 @@ export function LobbyView() {
         onClose={() => setSearchOpen(false)}
         onSelectRoom={(room) => openRoomModal(room, 0)}
         onJoinRoomId={(id) => router.push(`/room/${id}`)}
+      />
+
+      <PinPromptModal
+        open={Boolean(pendingPasswordRoom)}
+        roomTitle={pendingPasswordRoom?.title ?? ""}
+        onClose={() => setPendingPasswordRoom(null)}
+        onVerifyPassword={async (password) => {
+          if (!pendingPasswordRoom) return false;
+          const authUser =
+            user ?? (await ensureRoomAuthUser((msg) => showToast(msg, "warning")));
+          if (!authUser) return false;
+          const res = await joinPrivateRoomWithPassword(
+            pendingPasswordRoom.roomId,
+            authUser,
+            password
+          );
+          if (res.ok) return true;
+          if (res.reason === "not_found" || res.reason === "closed") {
+            setPendingPasswordRoom(null);
+            showToast("Room not found or has ended", "error");
+          }
+          return false;
+        }}
+        onUnlock={() => {
+          if (pendingPasswordRoom) {
+            const targetId = pendingPasswordRoom.roomId;
+            unlockRoom(targetId);
+            setPendingPasswordRoom(null);
+            router.push(`/room/${targetId}`);
+          }
+        }}
       />
 
       <PinPromptModal
