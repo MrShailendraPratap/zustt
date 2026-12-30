@@ -667,6 +667,9 @@ interface CreateRoomInput {
   tag: RoomTag;
   hasPassword: boolean;
   pin: string;
+  id?: string;
+  hostId?: string;
+  hostName?: string;
 }
 
 interface AppContextValue {
@@ -801,13 +804,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const createRoom = useCallback(
     (input: CreateRoomInput): Room => {
-      const id = generateRoomId();
+      const id = input.id || generateRoomId();
       const user = state.currentUser;
+      const effectiveHostId = input.hostId || user.id;
+      const effectiveHostName = input.hostName || user.name;
       const room: Room = {
         id,
-        hostId: user.id,
-        hostName: user.name,
-        hostInitials: user.initials,
+        hostId: effectiveHostId,
+        hostName: effectiveHostName,
+        hostInitials: effectiveHostName.slice(0, 2).toUpperCase() || user.initials,
         hostColor: user.avatarColor,
         thumbnail: getThumbnailForTag(input.tag, input.mode),
         viewerCount: 1,

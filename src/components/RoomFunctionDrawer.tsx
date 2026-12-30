@@ -22,6 +22,7 @@ interface RoomFunctionDrawerProps {
   open: boolean;
   onClose: () => void;
   currentMode: RoomMode;
+  isHost?: boolean;
   onSwitchMode: (mode: RoomMode) => void;
   onCopyLink?: () => void;
   onCopyRoomId?: () => void;
@@ -43,6 +44,7 @@ export function RoomFunctionDrawer({
   open,
   onClose,
   currentMode,
+  isHost = false,
   onSwitchMode,
   onCopyLink,
   onCopyRoomId,
@@ -118,7 +120,7 @@ export function RoomFunctionDrawer({
       },
     },
     {
-      label: "Exit",
+      label: isHost ? "End Room" : "Leave Room",
       icon: <LogOut className="w-5 h-5" />,
       color: "text-rose-400 bg-rose-500/12 border-rose-500/25",
       onClick: () => {

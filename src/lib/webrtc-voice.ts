@@ -24,6 +24,7 @@ interface PeerEntry {
   audioEl: HTMLAudioElement;
   pendingIce: RTCIceCandidateInit[];
   remoteDescSet: boolean;
+  makingOffer: boolean;
 }
 
 export interface VoiceMeshOptions {
@@ -208,19 +209,25 @@ export class RoomVoiceMesh {
       }
       this.localStream = stream;
 
-      // Attach local audio track to all existing peer connections & renegotiate if offerer
+      // Attach local audio track to all existing peer connections & renegotiate with EVERY peer
       for (const [peerUid, entry] of this.peers.entries()) {
-        stream.getAudioTracks().forEach((track) => {
+        const audioTrack = stream.getAudioTracks()[0];
+        if (!audioTrack) continue;
+        const audioTransceiver = entry.pc
+          .getTransceivers()
+          .find((t) => t.receiver.track?.kind === "audio" || t.sender.track?.kind === "audio");
+        if (audioTransceiver) {
+          audioTransceiver.direction = "sendrecv";
+          await audioTransceiver.sender.replaceTrack(audioTrack);
+        } else {
           const alreadyAdded = entry.pc
             .getSenders()
-            .some((s) => s.track && s.track.id === track.id);
+            .some((s) => s.track && s.track.id === audioTrack.id);
           if (!alreadyAdded) {
-            entry.pc.addTrack(track, stream);
+            entry.pc.addTrack(audioTrack, stream);
           }
-        });
-        if (this.myUid < peerUid) {
-          void this.createAndSendOffer(peerUid, entry);
         }
+        void this.createAndSendOffer(peerUid, entry);
       }
 
       this.startSpeakingDetector(stream);
@@ -229,6 +236,16 @@ export class RoomVoiceMesh {
       this.onError?.("Microphone permission denied. Enable mic access to speak.");
       return false;
     }
+  }
+
+  resumeRemoteAudio(): void {
+    this.peers.forEach(({ audioEl }) => {
+      if (audioEl.srcObject && !this.voiceMuted) {
+        void audioEl.play().catch(() => {
+          // ignore if still blocked
+        });
+      }
+    });
   }
 
   private startSpeakingDetector(stream: MediaStream): void {
@@ -286,6 +303,7 @@ export class RoomVoiceMesh {
       audioEl,
       pendingIce: [],
       remoteDescSet: false,
+      makingOffer: false,
     };
 
     if (this.localStream) {
@@ -293,7 +311,7 @@ export class RoomVoiceMesh {
         pc.addTrack(track, this.localStream!);
       });
     } else {
-      // Receive remote voice even before the user unmutes their mic
+      // Receive remote voice even before the user enables their mic
       try {
         pc.addTransceiver("audio", { direction: "recvonly" });
       } catch {
@@ -328,12 +346,19 @@ export class RoomVoiceMesh {
   }
 
   private async createAndSendOffer(peerUid: string, entry: PeerEntry): Promise<void> {
+    if (this.destroyed || entry.makingOffer) return;
     try {
+      entry.makingOffer = true;
       const offer = await entry.pc.createOffer({ offerToReceiveAudio: true });
+      if (entry.pc.signalingState !== "stable" && entry.pc.signalingState !== "have-local-offer") {
+        return;
+      }
       await entry.pc.setLocalDescription(offer);
-      await this.sendSignal(peerUid, "offer", offer);
+      await this.sendSignal(peerUid, "offer", entry.pc.localDescription ?? offer);
     } catch {
       // ignore race conditions on rapid seat changes
+    } finally {
+      entry.makingOffer = false;
     }
   }
 
@@ -371,14 +396,40 @@ export class RoomVoiceMesh {
 
     try {
       if (type === "offer") {
+        const polite = this.myUid < fromUid;
+        const offerCollision =
+          entry.makingOffer || entry.pc.signalingState !== "stable";
+        if (offerCollision && !polite) {
+          return;
+        }
+        if (offerCollision && polite) {
+          try {
+            await entry.pc.setLocalDescription({ type: "rollback" });
+          } catch {
+            // ignore if rollback unsupported
+          }
+        }
         await entry.pc.setRemoteDescription(
           new RTCSessionDescription(payload as RTCSessionDescriptionInit)
         );
         entry.remoteDescSet = true;
+        // Attach local mic track if already active so answer carries our audio too
+        if (this.localStream) {
+          const audioTrack = this.localStream.getAudioTracks()[0];
+          if (audioTrack) {
+            const audioTransceiver = entry.pc
+              .getTransceivers()
+              .find((t) => t.receiver.track?.kind === "audio" || t.sender.track?.kind === "audio");
+            if (audioTransceiver) {
+              audioTransceiver.direction = "sendrecv";
+              await audioTransceiver.sender.replaceTrack(audioTrack);
+            }
+          }
+        }
         await this.flushIce(entry);
         const answer = await entry.pc.createAnswer();
         await entry.pc.setLocalDescription(answer);
-        await this.sendSignal(fromUid, "answer", answer);
+        await this.sendSignal(fromUid, "answer", entry.pc.localDescription ?? answer);
       } else if (type === "answer") {
         if (entry.pc.signalingState === "have-local-offer") {
           await entry.pc.setRemoteDescription(

@@ -24,8 +24,14 @@ import { SyncStatusBadge } from "@/components/SyncStatusBadge";
 import { ChatsView } from "@/components/ChatsView";
 import { ProfileIdentityCard } from "@/components/ProfileIdentityCard";
 import { CreateRoomModal } from "@/components/CreateRoomModal";
+import { JoinRoomModal } from "@/components/JoinRoomModal";
 import { SearchModal } from "@/components/SearchModal";
 import { PinPromptModal } from "@/components/PinPromptModal";
+import {
+  ensureRoomAuthUser,
+  extractRoomIdFromInput,
+  lookupExistingRoom,
+} from "@/lib/room-sync";
 
 type ShellTab = "zustt" | "study" | "chats" | "discover" | "me";
 
@@ -81,12 +87,14 @@ export function LobbyView() {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [modal, setModal] = useState<AppModalState | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [joinOpen, setJoinOpen] = useState(false);
   const [createInitialMode, setCreateInitialMode] = useState<RoomMode>("Video");
   const [searchOpen, setSearchOpen] = useState(false);
   const [pendingPinRoom, setPendingPinRoom] = useState<Room | null>(null);
 
   const mobileProfileMenuRef = useRef<HTMLDivElement>(null);
   const desktopProfileMenuRef = useRef<HTMLDivElement>(null);
+  const checkedRoomParamRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!profileMenuOpen) return;
@@ -104,14 +112,45 @@ export function LobbyView() {
     return () => document.removeEventListener("mousedown", handleOutside);
   }, [profileMenuOpen]);
 
-  // Support shareable links like https://zustt.vercel.app/?room=6085657
+  // Support shareable links like https://zustt.vercel.app/?room=6085657 (StrictMode-safe)
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const roomParam = new URLSearchParams(window.location.search).get("room")?.trim() ?? "";
-    if (/^[a-zA-Z0-9_-]{7,32}$/.test(roomParam)) {
-      router.replace(`/room/${encodeURIComponent(roomParam)}`);
+    const rawParam = new URLSearchParams(window.location.search).get("room")?.trim() ?? "";
+    if (!rawParam) return;
+    if (checkedRoomParamRef.current === rawParam) return;
+    checkedRoomParamRef.current = rawParam;
+
+    const cleanId = extractRoomIdFromInput(rawParam);
+    if (!cleanId) {
+      window.history.replaceState(null, "", "/");
+      showToast("Room not found or has ended", "error");
+      return;
     }
-  }, [router]);
+
+    let cancelled = false;
+    void (async () => {
+      const authUser = await ensureRoomAuthUser((msg) => {
+        if (!cancelled) showToast(msg, "warning");
+      });
+      if (cancelled) return;
+      if (!authUser) {
+        window.history.replaceState(null, "", "/");
+        return;
+      }
+      const res = await lookupExistingRoom(cleanId);
+      if (cancelled) return;
+      if (res.status === "active") {
+        router.replace(`/room/${encodeURIComponent(cleanId)}`);
+        return;
+      }
+      window.history.replaceState(null, "", "/");
+      showToast("Room not found or has ended", "error");
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [router, showToast]);
 
   const isDark = state.colorTheme === "dark";
 
@@ -955,11 +994,7 @@ export function LobbyView() {
                   <div className="relative z-10 flex flex-wrap items-center gap-2.5 pt-0.5">
                     <button
                       type="button"
-                      onClick={() =>
-                        featuredVideoRoom
-                          ? openRoomModal(featuredVideoRoom, 4)
-                          : handleOpenCreate("Video")
-                      }
+                      onClick={() => setJoinOpen(true)}
                       className="inline-flex items-center gap-2 bg-white text-indigo-700 font-display font-bold text-sm px-4 py-2.5 rounded-2xl shadow-lg hover:bg-amber-50 active:scale-95 transition"
                     >
                       <Play className="w-4 h-4 fill-current" />
@@ -1099,11 +1134,7 @@ export function LobbyView() {
                   <div className="pt-1.5 flex flex-wrap items-center gap-2.5 lg:gap-3">
                     <button
                       type="button"
-                      onClick={() =>
-                        featuredVideoRoom
-                          ? openRoomModal(featuredVideoRoom, 4)
-                          : handleOpenCreate("Video")
-                      }
+                      onClick={() => setJoinOpen(true)}
                       className="inline-flex items-center gap-2 bg-white text-indigo-700 font-display font-bold text-xs lg:text-sm xl:text-base px-4 lg:px-6 py-2.5 lg:py-3 rounded-2xl shadow-lg hover:bg-amber-50 hover:scale-105 active:scale-95 transition"
                     >
                       <Play className="w-4 h-4 lg:w-5 lg:h-5 fill-current" />
@@ -1747,14 +1778,22 @@ export function LobbyView() {
         onClose={() => setCreateOpen(false)}
         onCreated={(room) => {
           showToast(`Room #${room.id} created!`, "success");
-          openRoomModal(room, 0);
+          router.push(`/room/${room.id}`);
         }}
+      />
+
+      <JoinRoomModal
+        open={joinOpen}
+        onClose={() => setJoinOpen(false)}
+        onJoinedRoom={(id) => router.push(`/room/${id}`)}
+        onShowToast={showToast}
       />
 
       <SearchModal
         open={searchOpen}
         onClose={() => setSearchOpen(false)}
         onSelectRoom={(room) => openRoomModal(room, 0)}
+        onJoinRoomId={(id) => router.push(`/room/${id}`)}
       />
 
       <PinPromptModal

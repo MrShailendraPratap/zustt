@@ -17,16 +17,20 @@ import {
   writeBatch,
   type Unsubscribe,
 } from "firebase/firestore";
-import type { User } from "firebase/auth";
-import { getFirebaseDb } from "@/lib/firebase";
+import { signInAnonymously, type User } from "firebase/auth";
+import { getFirebaseAuth, getFirebaseDb } from "@/lib/firebase";
 import type {
   ChatMessage,
   PlaybackQuality,
   PlaybackState,
+  RoomMode,
+  RoomTag,
   Seat,
   VideoItem,
 } from "@/types/room";
-import { buildEmptySeats } from "@/lib/mock-data";
+import { buildEmptySeats, generateRoomId } from "@/lib/mock-data";
+
+export type RoomDocStatus = "active" | "closed";
 
 export interface SyncedRoomMedia {
   videoId: string;
@@ -40,13 +44,20 @@ export interface SyncedRoomMedia {
   updatedByUid: string;
   updatedAt: number;
   hostId: string;
+  hostName: string;
+  title: string;
+  mode: RoomMode;
+  tag: RoomTag;
+  status: RoomDocStatus;
 }
 
 export interface RoomMemberPresence {
   uid: string;
   displayName: string;
+  name: string;
   initial: string;
   avatarColor: string;
+  isHost: boolean;
   seatIndex: number;
   joinedAt: number;
   lastSeen: number;
@@ -59,6 +70,22 @@ export interface RoomActor {
   avatarColor: string;
   level: number;
 }
+
+export interface RoomDirectoryInfo {
+  roomId: string;
+  title: string;
+  mode: RoomMode;
+  tag: RoomTag;
+  hostName: string;
+  status: RoomDocStatus;
+  updatedAt: number;
+}
+
+export type LookupRoomResult =
+  | { status: "active"; info: RoomDirectoryInfo }
+  | { status: "closed" }
+  | { status: "missing" }
+  | { status: "error" };
 
 const ROOM_ID_RE = /^[a-zA-Z0-9_-]{7,32}$/;
 const VIDEO_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
@@ -74,6 +101,10 @@ const VALID_QUALITIES: PlaybackQuality[] = [
   "medium",
   "small",
 ];
+const VALID_MODES: RoomMode[] = ["Normal", "Auction", "Video", "Games"];
+const VALID_TAGS: RoomTag[] = ["Friends", "Music", "Game", "Chats"];
+
+let pendingAnonPromise: Promise<User | null> | null = null;
 
 function toMillis(val: unknown): number {
   if (val instanceof Timestamp) return val.toMillis();
@@ -92,6 +123,77 @@ function toMillis(val: unknown): number {
 function safeRoomId(roomId: string): string {
   const cleaned = roomId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 32);
   return ROOM_ID_RE.test(cleaned) ? cleaned : "";
+}
+
+export function extractRoomIdFromInput(rawInput: string): string {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return "";
+
+  // Match ?room=6085657 or /room/6085657 inside pasted links
+  const queryMatch = trimmed.match(/[?&]room=([a-zA-Z0-9_-]{7,32})/);
+  if (queryMatch?.[1]) return safeRoomId(queryMatch[1]);
+
+  const pathMatch = trimmed.match(/\/room\/([a-zA-Z0-9_-]{7,32})/);
+  if (pathMatch?.[1]) return safeRoomId(pathMatch[1]);
+
+  // Direct ID entry
+  return safeRoomId(trimmed);
+}
+
+export function getGuestDisplayLabel(uid: string): { name: string; initials: string } {
+  const suffix = uid.replace(/[^a-zA-Z0-9]/g, "").slice(-4).toUpperCase() || "0001";
+  if (typeof window !== "undefined") {
+    try {
+      const existing = window.sessionStorage.getItem("zustt_guest_label");
+      if (existing) {
+        return { name: existing, initials: existing.replace(/\s+/g, "").slice(0, 2).toUpperCase() || "GU" };
+      }
+      const label = `Guest_${suffix}`;
+      window.sessionStorage.setItem("zustt_guest_label", label);
+      return { name: label, initials: "G" + suffix.slice(-1) };
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return { name: `Guest_${suffix}`, initials: "G" + suffix.slice(-1) };
+}
+
+/**
+ * Ensures the browser has a Firebase Auth identity (either a signed-in user
+ * or a temporary anonymous guest session) so Firestore rules remain authenticated.
+ */
+export async function ensureRoomAuthUser(
+  onError?: (message: string) => void
+): Promise<User | null> {
+  const auth = getFirebaseAuth();
+  if (auth.currentUser) return auth.currentUser;
+
+  if (!pendingAnonPromise) {
+    pendingAnonPromise = signInAnonymously(auth)
+      .then((cred) => cred.user)
+      .catch((err: unknown) => {
+        const code =
+          err && typeof err === "object" && "code" in err
+            ? String((err as { code?: unknown }).code)
+            : "";
+        if (
+          code === "auth/admin-restricted-operation" ||
+          code === "auth/operation-not-allowed"
+        ) {
+          onError?.(
+            "Guest room access requires Anonymous Sign-In enabled in Firebase Auth, or please sign in with Email/Google."
+          );
+        } else {
+          onError?.("Could not connect to live room authentication. Please sign in.");
+        }
+        return null;
+      })
+      .finally(() => {
+        pendingAnonPromise = null;
+      });
+  }
+
+  return pendingAnonPromise;
 }
 
 function safeDisplayName(displayName: string, user: User): string {
@@ -113,6 +215,18 @@ function safeQuality(q: unknown): PlaybackQuality {
   return typeof q === "string" && VALID_QUALITIES.includes(q as PlaybackQuality)
     ? (q as PlaybackQuality)
     : "default";
+}
+
+function safeMode(m: unknown): RoomMode {
+  return typeof m === "string" && VALID_MODES.includes(m as RoomMode)
+    ? (m as RoomMode)
+    : "Video";
+}
+
+function safeTag(t: unknown): RoomTag {
+  return typeof t === "string" && VALID_TAGS.includes(t as RoomTag)
+    ? (t as RoomTag)
+    : "Friends";
 }
 
 function safeThumbnail(url: unknown): string {
@@ -138,7 +252,8 @@ function isValidQueueVideo(item: VideoItem): boolean {
   return Boolean(item && typeof item.id === "string" && VIDEO_ID_RE.test(item.id));
 }
 
-function mapRoomMedia(raw: Record<string, unknown>): SyncedRoomMedia {
+function mapRoomMedia(raw: Record<string, unknown>, fallbackRoomId = ""): SyncedRoomMedia {
+  const hostName = String(raw.hostName ?? raw.updatedBy ?? "Host");
   return {
     videoId: String(raw.videoId ?? ""),
     playlistId: String(raw.playlistId ?? ""),
@@ -153,114 +268,308 @@ function mapRoomMedia(raw: Record<string, unknown>): SyncedRoomMedia {
         ? Math.max(0, raw.currentTime)
         : 0,
     quality: safeQuality(raw.quality),
-    updatedBy: String(raw.updatedBy ?? "Member"),
+    updatedBy: String(raw.updatedBy ?? hostName),
     updatedByUid: String(raw.updatedByUid ?? ""),
     updatedAt: toMillis(raw.updatedAt),
     hostId: String(raw.hostId ?? ""),
+    hostName,
+    title: String(raw.title ?? (fallbackRoomId ? `Watch Room #${fallbackRoomId}` : "Watch Room")),
+    mode: safeMode(raw.mode),
+    tag: safeTag(raw.tag),
+    status: raw.status === "closed" ? "closed" : "active",
   };
 }
 
 /**
- * Ensures the signed-in user is a member of `rooms/{roomId}` and returns
- * the authoritative `hostId` and current room playback snapshot.
+ * Strictly checks whether a room exists and is still active via the PII-free,
+ * UID-free `roomDirectory/{roomId}` doc. NEVER creates a room or exposes UIDs.
  */
-export async function ensureRoomJoined(
-  roomId: string,
-  user: User,
-  displayName: string,
-  initialPlayback?: PlaybackState
-): Promise<{ joined: boolean; hostId: string; playback: SyncedRoomMedia | null }> {
+export async function lookupExistingRoom(roomId: string): Promise<LookupRoomResult> {
   const cleanId = safeRoomId(roomId);
-  if (!cleanId) return { joined: false, hostId: "", playback: null };
+  if (!cleanId) return { status: "missing" };
+
+  try {
+    const db = getFirebaseDb();
+    const snap = await getDoc(doc(db, "roomDirectory", cleanId));
+    if (!snap.exists()) return { status: "missing" };
+    const raw = snap.data() as Record<string, unknown>;
+    const status: RoomDocStatus = raw.status === "closed" ? "closed" : "active";
+    if (status === "closed") return { status: "closed" };
+    return {
+      status: "active",
+      info: {
+        roomId: cleanId,
+        title: String(raw.title ?? `Watch Room #${cleanId}`),
+        mode: safeMode(raw.mode),
+        tag: safeTag(raw.tag),
+        hostName: String(raw.hostName ?? "Host"),
+        status,
+        updatedAt: toMillis(raw.updatedAt),
+      },
+    };
+  } catch (err) {
+    console.warn("Room lookup failed:", err);
+    return { status: "error" };
+  }
+}
+
+/**
+ * Generates a unique 7-digit Room ID checked against Firestore `roomDirectory`
+ * with getDoc(), then atomically creates both `rooms/{roomId}` and `roomDirectory/{roomId}`.
+ */
+export async function createUniqueFirestoreRoom(
+  user: User,
+  hostName: string,
+  meta: { title: string; mode: RoomMode; tag: RoomTag }
+): Promise<{ ok: true; roomId: string; media: SyncedRoomMedia } | { ok: false; error: string }> {
+  const db = getFirebaseDb();
+  const safeHostName = safeDisplayName(hostName, user);
+  const safeTitle = (meta.title.trim() || `${safeHostName}'s ${meta.mode} Room`).slice(0, 80);
+
+  let chosenId = "";
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const candidate = generateRoomId();
+    try {
+      const existing = await getDoc(doc(db, "roomDirectory", candidate));
+      if (!existing.exists()) {
+        chosenId = candidate;
+        break;
+      }
+    } catch (err) {
+      console.warn("Room ID uniqueness check failed:", err);
+      return { ok: false, error: "Could not verify a unique Room ID. Please try again." };
+    }
+  }
+
+  if (!chosenId) {
+    return { ok: false, error: "Could not allocate a unique Room ID. Please retry." };
+  }
+
+  const mode = safeMode(meta.mode);
+  const tag = safeTag(meta.tag);
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, "rooms", chosenId), {
+      roomId: chosenId,
+      hostId: user.uid,
+      hostName: safeHostName,
+      title: safeTitle,
+      mode,
+      tag,
+      status: "active",
+      memberIds: [user.uid],
+      videoId: "",
+      playlistId: "",
+      playlistTitle: "",
+      playlistIndex: 0,
+      isPlaying: false,
+      currentTime: 0,
+      quality: "default",
+      updatedBy: safeHostName,
+      updatedByUid: user.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, "roomDirectory", chosenId), {
+      roomId: chosenId,
+      title: safeTitle,
+      mode,
+      tag,
+      hostName: safeHostName,
+      status: "active",
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return {
+      ok: true,
+      roomId: chosenId,
+      media: {
+        videoId: "",
+        playlistId: "",
+        playlistTitle: "",
+        playlistIndex: 0,
+        isPlaying: false,
+        currentTime: 0,
+        quality: "default",
+        updatedBy: safeHostName,
+        updatedByUid: user.uid,
+        updatedAt: Date.now(),
+        hostId: user.uid,
+        hostName: safeHostName,
+        title: safeTitle,
+        mode,
+        tag,
+        status: "active",
+      },
+    };
+  } catch (err) {
+    console.warn("Create Firestore room failed:", err);
+    return { ok: false, error: "Could not create room in the cloud. Please try again." };
+  }
+}
+
+/**
+ * Joins an EXISTING active Firestore room (`rooms/{roomId}`).
+ * First checks PII-free `roomDirectory/{roomId}` and NEVER creates a new room.
+ * Only reads `rooms/{roomId}` after membership is confirmed/added.
+ */
+export async function joinExistingRoom(
+  roomId: string,
+  user: User
+): Promise<
+  | { ok: true; media: SyncedRoomMedia }
+  | { ok: false; reason: "not_found" | "closed" | "error" }
+> {
+  const cleanId = safeRoomId(roomId);
+  if (!cleanId) return { ok: false, reason: "not_found" };
+
+  const lookup = await lookupExistingRoom(cleanId);
+  if (lookup.status === "missing") return { ok: false, reason: "not_found" };
+  if (lookup.status === "closed") return { ok: false, reason: "closed" };
+  if (lookup.status === "error") return { ok: false, reason: "error" };
 
   const db = getFirebaseDb();
   const ref = doc(db, "rooms", cleanId);
 
   try {
+    // Returning member / host path (already in memberIds)
     const snap = await getDoc(ref);
-    if (snap.exists()) {
-      const data = mapRoomMedia(snap.data() as Record<string, unknown>);
-      return { joined: true, hostId: data.hostId, playback: data };
-    }
-
-    const videoId =
-      initialPlayback?.currentVideoId && VIDEO_ID_RE.test(initialPlayback.currentVideoId)
-        ? initialPlayback.currentVideoId
-        : "";
-    const playlistId =
-      initialPlayback?.playlistId && PLAYLIST_ID_RE.test(initialPlayback.playlistId)
-        ? initialPlayback.playlistId
-        : "";
-    const playlistIndex =
-      typeof initialPlayback?.playlistIndex === "number" &&
-      Number.isFinite(initialPlayback.playlistIndex)
-        ? Math.max(0, Math.min(2000, Math.round(initialPlayback.playlistIndex)))
-        : 0;
-    const currentTime =
-      typeof initialPlayback?.currentTime === "number" &&
-      Number.isFinite(initialPlayback.currentTime)
-        ? Math.max(0, Math.min(86400, initialPlayback.currentTime))
-        : 0;
-    const quality = safeQuality(initialPlayback?.quality);
-    const updatedBy = safeDisplayName(displayName, user);
-
-    await setDoc(ref, {
-      roomId: cleanId,
-      hostId: user.uid,
-      memberIds: [user.uid],
-      videoId,
-      playlistId,
-      playlistTitle: String(initialPlayback?.playlistTitle ?? "").slice(0, 200),
-      playlistIndex,
-      isPlaying: Boolean(initialPlayback?.isPlaying),
-      currentTime,
-      quality,
-      updatedBy,
-      updatedByUid: user.uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    return {
-      joined: true,
-      hostId: user.uid,
-      playback: {
-        videoId,
-        playlistId,
-        playlistTitle: String(initialPlayback?.playlistTitle ?? "").slice(0, 200),
-        playlistIndex,
-        isPlaying: Boolean(initialPlayback?.isPlaying),
-        currentTime,
-        quality,
-        updatedBy,
-        updatedByUid: user.uid,
-        updatedAt: Date.now(),
-        hostId: user.uid,
-      },
-    };
-  } catch (err) {
+    if (!snap.exists()) return { ok: false, reason: "not_found" };
+    const media = mapRoomMedia(snap.data() as Record<string, unknown>, cleanId);
+    if (media.status === "closed") return { ok: false, reason: "closed" };
+    return { ok: true, media };
+  } catch (err: unknown) {
     const code =
       err && typeof err === "object" && "code" in err
         ? String((err as { code?: unknown }).code)
         : "";
-    if (code === "permission-denied") {
-      try {
-        await updateDoc(ref, {
-          memberIds: arrayUnion(user.uid),
-          updatedAt: serverTimestamp(),
+    if (code !== "permission-denied") {
+      console.warn("Unable to read existing room:", err);
+      return { ok: false, reason: "error" };
+    }
+  }
+
+  // First-time join path: append caller UID to memberIds, then read room state
+  try {
+    await updateDoc(ref, {
+      memberIds: arrayUnion(user.uid),
+      updatedAt: serverTimestamp(),
+    });
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return { ok: false, reason: "not_found" };
+    const media = mapRoomMedia(snap.data() as Record<string, unknown>, cleanId);
+    if (media.status === "closed") return { ok: false, reason: "closed" };
+    return { ok: true, media };
+  } catch (err) {
+    console.warn("Unable to join existing room:", err);
+    return { ok: false, reason: "error" };
+  }
+}
+
+/**
+ * Closes a room (both `rooms/{roomId}` and `roomDirectory/{roomId}`) when the Host exits/ends it,
+ * and best-effort clears occupied seats.
+ */
+export async function closeRoom(
+  roomId: string,
+  hostUid: string,
+  seats: Seat[] = []
+): Promise<boolean> {
+  const cleanId = safeRoomId(roomId);
+  if (!cleanId || !hostUid) return false;
+  const db = getFirebaseDb();
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, "rooms", cleanId), {
+      status: "closed",
+      closedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(doc(db, "roomDirectory", cleanId), {
+      status: "closed",
+      updatedAt: serverTimestamp(),
+    });
+    for (const seat of seats) {
+      if (seat.status === "occupied" && seat.user?.id) {
+        batch.delete(doc(db, "rooms", cleanId, "seats", String(seat.index)));
+        batch.update(doc(db, "rooms", cleanId, "members", seat.user.id), {
+          seatIndex: -1,
+          lastSeen: serverTimestamp(),
         });
-        const snap = await getDoc(ref);
-        if (snap.exists()) {
-          const data = mapRoomMedia(snap.data() as Record<string, unknown>);
-          return { joined: true, hostId: data.hostId, playback: data };
-        }
-        return { joined: true, hostId: "", playback: null };
-      } catch (joinErr) {
-        console.warn("Unable to join room sync doc:", joinErr);
-        return { joined: false, hostId: "", playback: null };
       }
     }
-    console.warn("Room sync initialization skipped:", err);
-    return { joined: false, hostId: "", playback: null };
+    await batch.commit();
+    return true;
+  } catch {
+    // Fallback: ensure room and directory status are marked closed even if a seat/member changed concurrently
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, "rooms", cleanId), {
+        status: "closed",
+        closedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(doc(db, "roomDirectory", cleanId), {
+        status: "closed",
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      return true;
+    } catch (err) {
+      console.warn("Failed to close room:", err);
+      return false;
+    }
+  }
+}
+
+/**
+ * Host-only removal of a non-host member UID from `rooms/{roomId}` and `members/{targetUid}`
+ * so abusive or stale UIDs cannot exhaust the 50-member room cap.
+ */
+export async function hostRemoveRoomMember(
+  roomId: string,
+  targetUid: string,
+  seatIndex: number | null = null
+): Promise<boolean> {
+  const cleanId = safeRoomId(roomId);
+  if (!cleanId || !targetUid) return false;
+  const db = getFirebaseDb();
+
+  const commitRemove = async (includeSeatDelete: boolean, includeMemberDelete: boolean) => {
+    const batch = writeBatch(db);
+    if (includeSeatDelete && seatIndex !== null && seatIndex >= 0 && seatIndex <= 11) {
+      batch.delete(doc(db, "rooms", cleanId, "seats", String(seatIndex)));
+    }
+    if (includeMemberDelete) {
+      batch.delete(doc(db, "rooms", cleanId, "members", targetUid));
+    }
+    batch.update(doc(db, "rooms", cleanId), {
+      memberIds: arrayRemove(targetUid),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  };
+
+  try {
+    await commitRemove(seatIndex !== null && seatIndex >= 0 && seatIndex <= 11, true);
+    return true;
+  } catch {
+    if (seatIndex !== null && seatIndex >= 0 && seatIndex <= 11) {
+      try {
+        await commitRemove(false, true);
+        return true;
+      } catch {
+        // Fall through if members/{targetUid} does not exist
+      }
+    }
+    try {
+      await commitRemove(false, false);
+      return true;
+    } catch (err) {
+      console.warn("Host remove member failed:", err);
+      return false;
+    }
   }
 }
 
@@ -270,7 +579,8 @@ export async function ensureRoomJoined(
 
 export async function upsertRoomMember(
   roomId: string,
-  actor: RoomActor
+  actor: RoomActor,
+  isHost = false
 ): Promise<void> {
   const cleanId = safeRoomId(roomId);
   if (!cleanId) return;
@@ -281,18 +591,22 @@ export async function upsertRoomMember(
     const snap = await getDoc(ref);
     if (snap.exists()) {
       await updateDoc(ref, {
+        name: displayName,
         displayName,
         initial: safeInitials(actor.initials, displayName),
         avatarColor: safeColor(actor.avatarColor),
+        isHost: Boolean(isHost),
         lastSeen: serverTimestamp(),
       });
       return;
     }
     await setDoc(ref, {
       uid: actor.user.uid,
+      name: displayName,
       displayName,
       initial: safeInitials(actor.initials, displayName),
       avatarColor: safeColor(actor.avatarColor),
+      isHost: Boolean(isHost),
       seatIndex: -1,
       joinedAt: serverTimestamp(),
       lastSeen: serverTimestamp(),
@@ -371,11 +685,14 @@ export function subscribeToRoomMembers(
     (snap) => {
       const members: RoomMemberPresence[] = snap.docs.map((d) => {
         const raw = d.data() as Record<string, unknown>;
+        const label = String(raw.displayName ?? raw.name ?? "Member");
         return {
           uid: String(raw.uid ?? d.id),
-          displayName: String(raw.displayName ?? "Member"),
-          initial: String(raw.initial ?? "M"),
+          displayName: label,
+          name: label,
+          initial: String(raw.initial ?? label.slice(0, 2).toUpperCase()),
           avatarColor: safeColor(String(raw.avatarColor ?? "#0ea5e9")),
+          isHost: Boolean(raw.isHost),
           seatIndex:
             typeof raw.seatIndex === "number" && Number.isInteger(raw.seatIndex)
               ? raw.seatIndex
@@ -446,6 +763,7 @@ export async function publishRoomPlayback(
 export function subscribeToRoomPlayback(
   roomId: string,
   onUpdate: (media: SyncedRoomMedia) => void,
+  onRoomClosed?: () => void,
   onError?: (err: unknown) => void
 ): Unsubscribe {
   const cleanId = safeRoomId(roomId);
@@ -457,8 +775,17 @@ export function subscribeToRoomPlayback(
   return onSnapshot(
     ref,
     (snap) => {
-      if (!snap.exists() || snap.metadata.hasPendingWrites) return;
-      onUpdate(mapRoomMedia(snap.data() as Record<string, unknown>));
+      if (!snap.exists()) {
+        onRoomClosed?.();
+        return;
+      }
+      const raw = snap.data() as Record<string, unknown>;
+      if (raw.status === "closed") {
+        onRoomClosed?.();
+        return;
+      }
+      if (snap.metadata.hasPendingWrites) return;
+      onUpdate(mapRoomMedia(raw, cleanId));
     },
     (err) => {
       onError?.(err);
@@ -786,6 +1113,7 @@ export async function claimRoomSeat(
       role: isHost ? "HOST" : "MEMBER",
       isMuted: Boolean(isMuted),
       isSpeaking: false,
+      joinedAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
     batch.update(doc(db, "rooms", cleanId, "members", actor.user.uid), {

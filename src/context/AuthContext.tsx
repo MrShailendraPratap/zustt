@@ -209,10 +209,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       unsubscribeDoc = null;
       unsubscribeChats?.();
       unsubscribeChats = null;
-      setUser(nextUser);
-      setAuthReady(true);
 
-      if (!nextUser) {
+      // Keep anonymous room-guest sessions isolated from account sync, coins, and 1-on-1 Chats
+      if (!nextUser || nextUser.isAnonymous) {
+        setUser(null);
+        setAuthReady(true);
         hydratedUidRef.current = null;
         lastSyncedJsonRef.current = "";
         setUserProfile(null);
@@ -221,6 +222,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setSyncError(null);
         return;
       }
+
+      setUser(nextUser);
+      setAuthReady(true);
 
       setSyncStatus("syncing");
       setSyncError(null);

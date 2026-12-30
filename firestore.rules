@@ -51,7 +51,13 @@ rules_version = '2';
 //   Note: Optional room PIN lock is UI-only in this prototype; Firestore enforces room membership via memberIds.
 //   - roomId: string (required, immutable, == doc ID)
 //   - hostId: string (required, immutable, == request.auth.uid on create)
-//   - memberIds: list of 1..50 unique UID strings (contains caller on create; self-join append-only & non-host self-leave via .toSet())
+//   - hostName: string (optional, size 1..100, non-whitespace)
+//   - title: string (optional, size 1..80, non-whitespace)
+//   - mode: string (optional, enum 'Normal'|'Auction'|'Video'|'Games')
+//   - tag: string (optional, enum 'Friends'|'Music'|'Game'|'Chats')
+//   - status: string (optional, enum 'active'|'closed'; 'active' on create, host-only 'active'->'closed')
+//   - closedAt: timestamp (optional, absent on create, == request.time on host close)
+//   - memberIds: list of 1..50 unique UID strings (contains caller on create; self-join append-only when active & non-host self-leave via .toSet())
 //   - videoId: string (required, '' or 11-char YouTube ID ^[a-zA-Z0-9_-]{11}$)
 //   - playlistId: string (required, '' or ^[a-zA-Z0-9_-]{10,64}$)
 //   - playlistTitle: string (required, size <= 200)
@@ -66,9 +72,11 @@ rules_version = '2';
 //
 // Subcollection: rooms/{roomId}/members/{uid}
 //   - uid: string (required, immutable, == doc ID)
+//   - name: string (optional, non-whitespace, size 1..100)
 //   - displayName: string (required, non-whitespace, size 1..100)
 //   - initial: string (required, size 1..2)
 //   - avatarColor: string (required, ^#[0-9a-fA-F]{3,8}$)
+//   - isHost: bool (optional, strictly verified == (uid == room.hostId))
 //   - seatIndex: int (required, -1 when unseated or 0..11 bound 1-to-1 to seats/{seatIndex})
 //   - joinedAt: timestamp (required, immutable, == request.time on create)
 //   - lastSeen: timestamp (required, == request.time)
@@ -108,6 +116,7 @@ rules_version = '2';
 //   - role: string (required; 'HOST' only if hostId when occupied, 'MEMBER' when locked)
 //   - isMuted: bool (required; true when locked)
 //   - isSpeaking: bool (required; false when isMuted is true or locked)
+//   - joinedAt: timestamp (optional, == request.time on occupied create)
 //   - updatedAt: timestamp (required, == request.time)
 //
 // Subcollection: rooms/{roomId}/signals/{signalId}
@@ -117,17 +126,27 @@ rules_version = '2';
 //   - payload: string (required, immutable, <= 2048 for 'ice', <= 16000 for 'offer'/'answer')
 //   - createdAt: timestamp (required, immutable, == request.time on create)
 //
+// Collection: roomDirectory (Document ID: room ID ^[a-zA-Z0-9_-]{7,32}$, PII-free & UID-free)
+//   - roomId: string (required, immutable, == doc ID)
+//   - title: string (required, non-whitespace, size 1..80)
+//   - mode: string (required, enum 'Normal'|'Auction'|'Video'|'Games')
+//   - tag: string (required, enum 'Friends'|'Music'|'Game'|'Chats')
+//   - hostName: string (required, non-whitespace, size 1..100)
+//   - status: string (required, enum 'active'|'closed'; 'active' on create, host-only 'active'->'closed')
+//   - updatedAt: timestamp (required, == request.time)
+//
 // Access Matrix:
-// - /users/{userId}: get owner only; list denied; create/update owner only with strict validation and bidirectional 1-to-1 username sync; delete denied.
-// - /usernames/{username}: get any authenticated user (PII-free); list authenticated with 1 <= limit <= 10; create/update owner only with getAfter() 1-to-1 binding and old-handle release; delete owner only when unlinked from users/{uid}.
-// - /chats/{chatId}: get handles resource==null safely for participant chatId; list participants only; create empty initial summary verifying non-empty usernames; update split into mark-read & atomic send-message (getAfter bound to new message + caller username verified); delete denied.
-// - /chats/{chatId}/messages/{messageId}: get/list participants only (list limit 1..100); create sender participant atomically linked to parent lastMessageId; update recipient read flag false->true only; delete denied.
-// - /rooms/{roomId}: get handles resource==null safely or room members; list denied; create authenticated caller as hostId & sole initial member; update split into HOST-ONLY playback/quality update, self-join append-only memberIds update, & non-host self-leave memberIds removal; delete denied.
-// - /rooms/{roomId}/members/{uid}: get/list room members (limit 1..50); create self (seatIndex==-1, immutable joinedAt); update self (immutable uid/joinedAt, valid seatIndex) or host force-unseat (seatIndex==-1); delete self or host.
-// - /rooms/{roomId}/queue/{queueItemId}: get/list room members (limit 1..20); create/update(position)/delete HOST ONLY.
-// - /rooms/{roomId}/messages/{messageId}: get/list room members (limit 1..50); create room members with senderId==uid and verified senderRole; update/delete denied.
-// - /rooms/{roomId}/seats/{seatNumber}: get/list room members (limit 1..12); create self-claim (1-to-1 bound to members/{uid}.seatIndex) or host lock; update owner mic/speaking, host force-mute only, or host occupied->locked; delete (resource != null guarded) by seat owner or host.
-// - /rooms/{roomId}/signals/{signalId}: get sender/recipient; list recipient only (limit 1..50); create seated sender to distinct seated recipient; update denied; delete sender/recipient.
+// - /users/{userId}: non-anonymous account owner only (get/create/update); list/delete denied.
+// - /usernames/{username}: non-anonymous authenticated users only (get, list limit 1..10); create/update owner only with getAfter() 1-to-1 binding and old-handle release; delete (resource != null guarded) owner only when unlinked from users/{uid}.
+// - /chats/{chatId}: non-anonymous participants only; get handles resource==null safely; list participants only; create empty initial summary; update split into mark-read & atomic send-message; delete denied.
+// - /chats/{chatId}/messages/{messageId}: non-anonymous participants only (list limit 1..100); create sender participant atomically linked to parent lastMessageId; update recipient read flag false->true only; delete denied.
+// - /roomDirectory/{roomId}: get any authenticated user (including anonymous guests) for exact valid roomId; list denied; create atomically bound to /rooms/{roomId} host; update host-only active->closed; delete denied.
+// - /rooms/{roomId}: get handles resource==null safely or room members ONLY (no non-member UID leak); list denied; create authenticated caller as hostId & sole initial member (status active, no closedAt); update split into HOST-ONLY playback/quality update (active only), HOST-ONLY close room (active -> closed), HOST-ONLY remove non-host member(s), self-join append-only memberIds update (active only), & non-host self-leave memberIds removal; delete denied.
+// - /rooms/{roomId}/members/{uid}: get/list room members (limit 1..50); create self when active (seatIndex==-1, verified isHost, immutable joinedAt); update self (immutable uid/joinedAt, verified isHost, valid seatIndex) or host force-unseat (seatIndex==-1); delete self or host.
+// - /rooms/{roomId}/queue/{queueItemId}: get/list room members (limit 1..20); create (active only)/update(position, active only)/delete HOST ONLY.
+// - /rooms/{roomId}/messages/{messageId}: get/list room members (limit 1..50); create room members when active with senderId==uid, verified senderRole, and display metadata matching members/{uid}; update/delete denied.
+// - /rooms/{roomId}/seats/{seatNumber}: get/list room members (limit 1..12); create (isAuthenticated short-circuit) self-claim when active (1-to-1 bound to members/{uid}.seatIndex, display metadata matching members/{uid}) or host lock; update owner mic/speaking, host force-mute only, or host occupied->locked (no joinedAt); delete (resource != null guarded) by seat owner or host.
+// - /rooms/{roomId}/signals/{signalId}: get sender/recipient (resource != null guarded); list recipient only (limit 1..50); create active room seated sender to distinct seated recipient; update denied; delete sender/recipient (resource != null guarded).
 // - All other paths: denied by default.
 
 service cloud.firestore {
@@ -136,8 +155,13 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isAccountUser() {
+      return isAuthenticated()
+        && request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+
     function isOwner(userId) {
-      return isAuthenticated() && request.auth.uid == userId;
+      return isAccountUser() && request.auth.uid == userId;
     }
 
     function uidNotModified() {
@@ -384,7 +408,7 @@ service cloud.firestore {
         && data.lastMessage is string
         && data.lastMessage.size() <= 500
         && data.lastMessageId is string
-        && data.lastMessageId.size() <= 128
+        && (data.lastMessageId == '' || data.lastMessageId.matches("^[a-zA-Z0-9_-]{1,128}$"))
         && data.lastMessageSenderId is string
         && (data.lastMessageSenderId == '' || data.lastMessageSenderId in data.participants)
         && data.lastMessageAt is timestamp
@@ -451,7 +475,7 @@ service cloud.firestore {
     }
 
     function isChatParticipant(chatId) {
-      return isAuthenticated()
+      return isAccountUser()
         && exists(/databases/$(database)/documents/chats/$(chatId))
         && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants;
     }
@@ -493,12 +517,12 @@ service cloud.firestore {
     }
 
     match /usernames/{username} {
-      allow get: if isAuthenticated();
-      allow list: if isAuthenticated()
+      allow get: if isAccountUser();
+      allow list: if isAccountUser()
         && request.query.limit != null
         && request.query.limit >= 1
         && request.query.limit <= 10;
-      allow create: if isAuthenticated()
+      allow create: if isAccountUser()
         && isValidUsernameDoc(request.resource.data, username)
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.lastSeen == request.time
@@ -507,7 +531,7 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('username', '') == username
         && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('shortId', '') == request.resource.data.shortId
         && previousHandleReleased(request.auth.uid, username);
-      allow update: if isAuthenticated()
+      allow update: if isAccountUser()
         && resource.data.uid == request.auth.uid
         && isValidUsernameDoc(request.resource.data, username)
         && areImmutableFieldsUnchanged(['uid', 'username', 'shortId'])
@@ -516,7 +540,8 @@ service cloud.firestore {
         && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
         && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('username', '') == username
         && previousHandleReleased(request.auth.uid, username);
-      allow delete: if isAuthenticated()
+      allow delete: if isAccountUser()
+        && resource != null
         && resource.data.uid == request.auth.uid
         && (
           !existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
@@ -525,14 +550,14 @@ service cloud.firestore {
     }
 
     match /chats/{chatId} {
-      allow get: if isAuthenticated()
+      allow get: if isAccountUser()
         && (
           (resource == null && chatId.split('_').size() == 2 && request.auth.uid in chatId.split('_'))
           || (resource != null && request.auth.uid in resource.data.participants)
         );
-      allow list: if isAuthenticated()
+      allow list: if isAccountUser()
         && request.auth.uid in resource.data.participants;
-      allow create: if isAuthenticated()
+      allow create: if isAccountUser()
         && isValidChat(request.resource.data, chatId)
         && request.auth.uid in request.resource.data.participants
         && metaUsernameMatchesUid(request.resource.data.participantMeta[request.resource.data.participants[0]], request.resource.data.participants[0])
@@ -545,7 +570,7 @@ service cloud.firestore {
         && request.resource.data.unreadCounts[request.resource.data.participants[1]] == 0
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time;
-      allow update: if isAuthenticated()
+      allow update: if isAccountUser()
         && isValidChat(request.resource.data, chatId)
         && areImmutableFieldsUnchanged(['participants', 'createdAt'])
         && (
@@ -624,6 +649,11 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/rooms/$(roomId)).data.hostId == request.auth.uid;
     }
 
+    function isRoomActive(roomId) {
+      return exists(/databases/$(database)/documents/rooms/$(roomId))
+        && get(/databases/$(database)/documents/rooms/$(roomId)).data.get('status', 'active') == 'active';
+    }
+
     function isMemberSeated(roomId, uid) {
       return exists(/databases/$(database)/documents/rooms/$(roomId)/members/$(uid))
         && get(/databases/$(database)/documents/rooms/$(roomId)/members/$(uid)).data.seatIndex >= 0
@@ -652,6 +682,12 @@ service cloud.firestore {
         && hasOnlyAllowedFields(data, [
           'roomId',
           'hostId',
+          'hostName',
+          'title',
+          'mode',
+          'tag',
+          'status',
+          'closedAt',
           'memberIds',
           'videoId',
           'playlistId',
@@ -669,6 +705,12 @@ service cloud.firestore {
         && data.hostId is string
         && data.hostId.size() >= 1
         && data.hostId.size() <= 128
+        && (!('hostName' in data) || isNonBlankBounded(data.hostName, 100))
+        && (!('title' in data) || isNonBlankBounded(data.title, 80))
+        && (!('mode' in data) || (data.mode is string && data.mode in ['Normal', 'Auction', 'Video', 'Games']))
+        && (!('tag' in data) || (data.tag is string && data.tag in ['Friends', 'Music', 'Game', 'Chats']))
+        && (!('status' in data) || (data.status is string && data.status in ['active', 'closed']))
+        && (!('closedAt' in data) || data.closedAt is timestamp)
         && data.memberIds is list
         && data.memberIds.size() >= 1
         && data.memberIds.size() <= 50
@@ -697,13 +739,60 @@ service cloud.firestore {
 
     function isValidHostPlaybackUpdate() {
       return resource.data.hostId == request.auth.uid
-        && areImmutableFieldsUnchanged(['roomId', 'hostId', 'memberIds', 'createdAt'])
+        && resource.data.get('status', 'active') == 'active'
+        && areImmutableFieldsUnchanged(['roomId', 'hostId', 'memberIds', 'createdAt', 'closedAt'])
+        && request.resource.data.get('status', 'active') == resource.data.get('status', 'active')
         && request.resource.data.updatedByUid == request.auth.uid
         && request.resource.data.updatedAt == request.time;
     }
 
+    function isValidHostCloseRoom() {
+      return resource.data.hostId == request.auth.uid
+        && resource.data.get('status', 'active') == 'active'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'closedAt', 'updatedAt'])
+        && request.resource.data.status == 'closed'
+        && request.resource.data.closedAt == request.time
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    function isValidHostRemoveMember() {
+      return resource.data.hostId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'updatedAt'])
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.memberIds is list
+        && request.resource.data.memberIds.size() >= 1
+        && request.resource.data.memberIds.size() < resource.data.memberIds.size()
+        && request.resource.data.memberIds.size() == request.resource.data.memberIds.toSet().size()
+        && resource.data.hostId in request.resource.data.memberIds
+        && resource.data.memberIds.hasAll(request.resource.data.memberIds);
+    }
+
+    function isValidRoomDirectory(data, roomId) {
+      return isValidRoomId(roomId)
+        && hasRequiredFields(data, ['roomId', 'title', 'mode', 'tag', 'hostName', 'status', 'updatedAt'])
+        && hasOnlyAllowedFields(data, ['roomId', 'title', 'mode', 'tag', 'hostName', 'status', 'updatedAt'])
+        && data.roomId == roomId
+        && isNonBlankBounded(data.title, 80)
+        && data.mode is string
+        && data.mode in ['Normal', 'Auction', 'Video', 'Games']
+        && data.tag is string
+        && data.tag in ['Friends', 'Music', 'Game', 'Chats']
+        && isNonBlankBounded(data.hostName, 100)
+        && data.status is string
+        && data.status in ['active', 'closed']
+        && data.updatedAt is timestamp;
+    }
+
+    function matchesMemberDisplayIdentity(roomId, uid, name, initials, color) {
+      return exists(/databases/$(database)/documents/rooms/$(roomId)/members/$(uid))
+        && get(/databases/$(database)/documents/rooms/$(roomId)/members/$(uid)).data.displayName == name
+        && get(/databases/$(database)/documents/rooms/$(roomId)/members/$(uid)).data.initial == initials
+        && get(/databases/$(database)/documents/rooms/$(roomId)/members/$(uid)).data.avatarColor == color;
+    }
+
     function isValidRoomSelfJoin() {
-      return !(request.auth.uid in resource.data.memberIds)
+      return resource.data.get('status', 'active') == 'active'
+        && !(request.auth.uid in resource.data.memberIds)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'updatedAt'])
         && request.resource.data.updatedAt == request.time
         && request.resource.data.memberIds is list
@@ -728,16 +817,18 @@ service cloud.firestore {
 
     function isValidRoomMember(data, uid) {
       return hasRequiredFields(data, ['uid', 'displayName', 'initial', 'avatarColor', 'seatIndex', 'joinedAt', 'lastSeen'])
-        && hasOnlyAllowedFields(data, ['uid', 'displayName', 'initial', 'avatarColor', 'seatIndex', 'joinedAt', 'lastSeen'])
+        && hasOnlyAllowedFields(data, ['uid', 'name', 'displayName', 'initial', 'avatarColor', 'isHost', 'seatIndex', 'joinedAt', 'lastSeen'])
         && data.uid == uid
         && data.uid is string
         && data.uid.size() >= 1
         && data.uid.size() <= 128
+        && (!('name' in data) || isNonBlankBounded(data.name, 100))
         && isNonBlankBounded(data.displayName, 100)
         && data.initial is string
         && data.initial.size() >= 1
         && data.initial.size() <= 2
         && isValidHexColor(data.avatarColor)
+        && (!('isHost' in data) || data.isHost is bool)
         && data.seatIndex is int
         && data.seatIndex >= -1
         && data.seatIndex <= 11
@@ -908,6 +999,7 @@ service cloud.firestore {
           'role',
           'isMuted',
           'isSpeaking',
+          'joinedAt',
           'updatedAt'
         ])
         && data.seatIndex is int
@@ -930,6 +1022,7 @@ service cloud.firestore {
         && data.isMuted is bool
         && data.isSpeaking is bool
         && (!data.isMuted || data.isSpeaking == false)
+        && (!('joinedAt' in data) || data.joinedAt is timestamp)
         && data.updatedAt is timestamp
         && (
           (
@@ -970,6 +1063,25 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    match /roomDirectory/{roomId} {
+      allow get: if isAuthenticated() && isValidRoomId(roomId);
+      allow list: if false;
+      allow create: if isAuthenticated()
+        && isValidRoomDirectory(request.resource.data, roomId)
+        && request.resource.data.status == 'active'
+        && request.resource.data.updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/rooms/$(roomId))
+        && getAfter(/databases/$(database)/documents/rooms/$(roomId)).data.hostId == request.auth.uid
+        && getAfter(/databases/$(database)/documents/rooms/$(roomId)).data.get('status', 'active') == 'active';
+      allow update: if isRoomHost(roomId)
+        && isValidRoomDirectory(request.resource.data, roomId)
+        && resource.data.status == 'active'
+        && request.resource.data.status == 'closed'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+
     match /rooms/{roomId} {
       allow get: if isAuthenticated()
         && isValidRoomId(roomId)
@@ -979,12 +1091,20 @@ service cloud.firestore {
         && isValidRoomMedia(request.resource.data, roomId)
         && request.resource.data.hostId == request.auth.uid
         && request.resource.data.memberIds == [request.auth.uid]
+        && (!('status' in request.resource.data) || request.resource.data.status == 'active')
+        && !('closedAt' in request.resource.data)
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedByUid == request.auth.uid
         && request.resource.data.updatedAt == request.time;
       allow update: if isAuthenticated()
         && isValidRoomMedia(request.resource.data, roomId)
-        && (isValidHostPlaybackUpdate() || isValidRoomSelfJoin() || isValidRoomSelfLeave(roomId));
+        && (
+          isValidHostPlaybackUpdate()
+          || isValidHostCloseRoom()
+          || isValidHostRemoveMember()
+          || isValidRoomSelfJoin()
+          || isValidRoomSelfLeave(roomId)
+        );
       allow delete: if false;
 
       match /members/{uid} {
@@ -994,8 +1114,10 @@ service cloud.firestore {
           && request.query.limit >= 1
           && request.query.limit <= 50;
         allow create: if isRoomMember(roomId)
+          && isRoomActive(roomId)
           && request.auth.uid == uid
           && isValidRoomMember(request.resource.data, uid)
+          && (!('isHost' in request.resource.data) || request.resource.data.isHost == (uid == get(/databases/$(database)/documents/rooms/$(roomId)).data.hostId))
           && request.resource.data.seatIndex == -1
           && request.resource.data.joinedAt == request.time
           && request.resource.data.lastSeen == request.time;
@@ -1006,6 +1128,7 @@ service cloud.firestore {
             (
               request.auth.uid == uid
               && areImmutableFieldsUnchanged(['uid', 'joinedAt'])
+              && (!('isHost' in request.resource.data) || request.resource.data.isHost == (uid == get(/databases/$(database)/documents/rooms/$(roomId)).data.hostId))
               && (
                 !request.resource.data.diff(resource.data).affectedKeys().hasAny(['seatIndex'])
                 || isValidMemberSeatBindingAfter(roomId, uid, request.resource.data.seatIndex)
@@ -1035,10 +1158,12 @@ service cloud.firestore {
           && request.query.limit >= 1
           && request.query.limit <= 20;
         allow create: if isRoomHost(roomId)
+          && isRoomActive(roomId)
           && isValidQueueItem(request.resource.data, queueItemId)
           && request.resource.data.addedById == request.auth.uid
           && request.resource.data.addedAt == request.time;
         allow update: if isRoomHost(roomId)
+          && isRoomActive(roomId)
           && isValidQueueItem(request.resource.data, queueItemId)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['position']);
         allow delete: if isRoomHost(roomId);
@@ -1051,10 +1176,18 @@ service cloud.firestore {
           && request.query.limit >= 1
           && request.query.limit <= 50;
         allow create: if isRoomMember(roomId)
+          && isRoomActive(roomId)
           && isValidRoomMessage(request.resource.data)
           && request.resource.data.senderId == request.auth.uid
           && request.resource.data.createdAt == request.time
-          && (request.resource.data.senderRole != 'HOST' || isRoomHost(roomId));
+          && (request.resource.data.senderRole != 'HOST' || isRoomHost(roomId))
+          && matchesMemberDisplayIdentity(
+            roomId,
+            request.auth.uid,
+            request.resource.data.senderName,
+            request.resource.data.senderInitial,
+            request.resource.data.senderColor
+          );
         allow update, delete: if false;
       }
 
@@ -1064,19 +1197,30 @@ service cloud.firestore {
           && request.query.limit != null
           && request.query.limit >= 1
           && request.query.limit <= 12;
-        allow create: if isValidSeat(request.resource.data, seatNumber)
+        allow create: if isAuthenticated()
+          && isRoomMember(roomId)
+          && isRoomActive(roomId)
+          && isValidSeat(request.resource.data, seatNumber)
           && request.resource.data.updatedAt == request.time
+          && (!('joinedAt' in request.resource.data) || request.resource.data.joinedAt == request.time)
           && (
             (
-              isRoomMember(roomId)
-              && request.resource.data.status == 'occupied'
+              request.resource.data.status == 'occupied'
               && request.resource.data.uid == request.auth.uid
               && (request.resource.data.role != 'HOST' || isRoomHost(roomId))
+              && matchesMemberDisplayIdentity(
+                roomId,
+                request.auth.uid,
+                request.resource.data.name,
+                request.resource.data.initials,
+                request.resource.data.avatarColor
+              )
               && isValidMemberSeatSwitch(roomId, request.auth.uid, seatNumber)
             )
             || (
               isRoomHost(roomId)
               && request.resource.data.status == 'locked'
+              && !('joinedAt' in request.resource.data)
             )
           );
         allow update: if isRoomMember(roomId)
@@ -1097,6 +1241,7 @@ service cloud.firestore {
             || (
               isRoomHost(roomId)
               && request.resource.data.status == 'locked'
+              && !('joinedAt' in request.resource.data)
               && isOccupantReleasedAfter(roomId, resource.data.uid, resource.data.seatIndex)
             )
           );
@@ -1120,6 +1265,7 @@ service cloud.firestore {
 
       match /signals/{signalId} {
         allow get: if isRoomMember(roomId)
+          && resource != null
           && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
         allow list: if isRoomMember(roomId)
           && resource.data.toUid == request.auth.uid
@@ -1127,6 +1273,7 @@ service cloud.firestore {
           && request.query.limit >= 1
           && request.query.limit <= 50;
         allow create: if isRoomMember(roomId)
+          && isRoomActive(roomId)
           && isValidSignal(request.resource.data)
           && request.resource.data.fromUid == request.auth.uid
           && request.resource.data.toUid in get(/databases/$(database)/documents/rooms/$(roomId)).data.memberIds
@@ -1135,6 +1282,7 @@ service cloud.firestore {
           && request.resource.data.createdAt == request.time;
         allow update: if false;
         allow delete: if isRoomMember(roomId)
+          && resource != null
           && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
       }
     }

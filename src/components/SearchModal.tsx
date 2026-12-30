@@ -1,9 +1,14 @@
 "use client";
 
 import React, { useState } from "react";
-import { Search, Hash, User, X, ArrowRight } from "lucide-react";
+import { Search, Hash, User, X, ArrowRight, Loader2 } from "lucide-react";
 import { useApp } from "@/context/AppContext";
 import { MOCK_USERS } from "@/lib/mock-data";
+import {
+  ensureRoomAuthUser,
+  extractRoomIdFromInput,
+  lookupExistingRoom,
+} from "@/lib/room-sync";
 import { Avatar } from "@/components/Avatar";
 import type { Room } from "@/types/room";
 
@@ -11,14 +16,21 @@ interface SearchModalProps {
   open: boolean;
   onClose: () => void;
   onSelectRoom?: (room: Room) => void;
+  onJoinRoomId?: (roomId: string) => void;
 }
 
-export function SearchModal({ open, onClose, onSelectRoom }: SearchModalProps) {
-  const { state, ensureRoomExists, showToast } = useApp();
+export function SearchModal({
+  open,
+  onClose,
+  onSelectRoom,
+  onJoinRoomId,
+}: SearchModalProps) {
+  const { state, showToast } = useApp();
   const [activeTab, setActiveTab] = useState<"room" | "user">("room");
   const [query, setQuery] = useState("");
   const [matchedUser, setMatchedUser] = useState<(typeof MOCK_USERS)[number] | null>(null);
   const [error, setError] = useState("");
+  const [checking, setChecking] = useState(false);
 
   if (!open) return null;
 
@@ -49,8 +61,9 @@ export function SearchModal({ open, onClose, onSelectRoom }: SearchModalProps) {
     onSelectRoom?.(room);
   };
 
-  const handleConfirm = (e: React.FormEvent) => {
+  const handleConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (checking) return;
     setError("");
 
     if (!trimmed) {
@@ -59,24 +72,38 @@ export function SearchModal({ open, onClose, onSelectRoom }: SearchModalProps) {
     }
 
     if (activeTab === "room") {
-      const exactRoom = state.rooms.find(
-        (r) => r.id === trimmed || r.settings.title.toLowerCase() === trimmed.toLowerCase()
-      );
-      if (exactRoom) {
-        pickRoom(exactRoom);
-        return;
-      }
-      if (/^\d{4,10}$/.test(trimmed)) {
-        const room = ensureRoomExists(trimmed);
-        showToast(`Opened Room #${room.id}`, "success");
-        pickRoom(room);
+      const candidateId = extractRoomIdFromInput(trimmed);
+      if (candidateId) {
+        setChecking(true);
+        const authUser = await ensureRoomAuthUser((msg) => showToast(msg, "warning"));
+        if (!authUser) {
+          setChecking(false);
+          setError("Please sign in to look up a live room.");
+          return;
+        }
+        const res = await lookupExistingRoom(candidateId);
+        setChecking(false);
+        if (res.status !== "active") {
+          setError("Room not found or has ended");
+          showToast("Room not found or has ended", "error");
+          return;
+        }
+        setQuery("");
+        setError("");
+        onClose();
+        if (onJoinRoomId) {
+          onJoinRoomId(candidateId);
+          return;
+        }
+        const existingLocal = state.rooms.find((r) => r.id === candidateId);
+        if (existingLocal) onSelectRoom?.(existingLocal);
         return;
       }
       if (matchingRooms.length > 0) {
         pickRoom(matchingRooms[0]);
         return;
       }
-      setError("No room found. Try a numeric Room ID like 9402817.");
+      setError("Room not found or has ended");
       return;
     }
 
@@ -241,9 +268,11 @@ export function SearchModal({ open, onClose, onSelectRoom }: SearchModalProps) {
               </button>
               <button
                 type="submit"
-                className="flex-1 h-10 rounded-2xl bg-gradient-to-r from-blue-600 to-cyan-500 text-white text-sm font-display font-bold shadow-md transition"
+                disabled={checking}
+                className="flex-1 h-10 rounded-2xl bg-gradient-to-r from-blue-600 to-cyan-500 disabled:opacity-60 text-white text-sm font-display font-bold shadow-md transition inline-flex items-center justify-center gap-1.5"
               >
-                Confirm
+                {checking && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{checking ? "Checking..." : "Confirm"}</span>
               </button>
             </div>
           </form>

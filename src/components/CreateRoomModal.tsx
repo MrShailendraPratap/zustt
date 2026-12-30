@@ -1,9 +1,15 @@
 "use client";
 
 import React, { useState } from "react";
-import { X, Lock, Mic, Gavel, PlaySquare, Gamepad2, Sparkles } from "lucide-react";
+import { X, Lock, Mic, Gavel, PlaySquare, Gamepad2, Sparkles, Loader2 } from "lucide-react";
 import { useApp } from "@/context/AppContext";
+import { useAuth } from "@/context/AuthContext";
 import { ROOM_MODES, ROOM_TAGS } from "@/lib/mock-data";
+import {
+  createUniqueFirestoreRoom,
+  ensureRoomAuthUser,
+  getGuestDisplayLabel,
+} from "@/lib/room-sync";
 import type { Room, RoomMode, RoomTag } from "@/types/room";
 
 interface CreateRoomModalProps {
@@ -43,29 +49,61 @@ function CreateRoomForm({
   onCreated,
 }: Omit<CreateRoomModalProps, "open">) {
   const { createRoom, showToast } = useApp();
+  const { user, userProfile } = useAuth();
 
   const [title, setTitle] = useState("");
   const [hasPassword, setHasPassword] = useState(false);
   const [pin, setPin] = useState("2222");
   const [mode, setMode] = useState<RoomMode>(initialMode ?? "Video");
   const [tag, setTag] = useState<RoomTag>("Friends");
+  const [creating, setCreating] = useState(false);
 
-  const handleConfirm = (e: React.FormEvent) => {
+  const handleConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (creating) return;
+
     const cleanPin = pin.replace(/\D/g, "").slice(0, 4);
     if (hasPassword && cleanPin.length !== 4) {
       showToast("Please enter a valid 4-digit PIN.", "warning");
       return;
     }
 
+    setCreating(true);
+    const authUser = await ensureRoomAuthUser((msg) => showToast(msg, "warning"));
+    if (!authUser) {
+      setCreating(false);
+      return;
+    }
+
+    const hostName = user
+      ? userProfile?.displayName || user.displayName || "Host"
+      : getGuestDisplayLabel(authUser.uid).name;
+
+    const finalTitle = title.trim() || `${tag} ${mode} Room`;
+    const cloudRes = await createUniqueFirestoreRoom(authUser, hostName, {
+      title: finalTitle,
+      mode,
+      tag,
+    });
+
+    if (!cloudRes.ok) {
+      showToast(cloudRes.error, "error");
+      setCreating(false);
+      return;
+    }
+
     const room = createRoom({
-      title: title.trim() || `${tag} ${mode} Room`,
+      id: cloudRes.roomId,
+      hostId: authUser.uid,
+      hostName,
+      title: finalTitle,
       mode,
       tag,
       hasPassword,
       pin: hasPassword ? cleanPin : "2222",
     });
 
+    setCreating(false);
     onClose();
     onCreated?.(room);
   };
@@ -260,6 +298,7 @@ function CreateRoomForm({
           <div className="flex items-center gap-2.5 pt-2">
             <button
               type="button"
+              disabled={creating}
               onClick={onClose}
               className="flex-1 h-11 rounded-2xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-sm font-display font-bold text-slate-700 dark:text-slate-200 transition-colors"
             >
@@ -267,9 +306,11 @@ function CreateRoomForm({
             </button>
             <button
               type="submit"
-              className="flex-[1.5] h-11 rounded-2xl bg-gradient-to-r from-blue-600 to-cyan-500 text-white text-sm font-display font-bold shadow-md hover:opacity-95 active:scale-95 transition-all"
+              disabled={creating}
+              className="flex-[1.5] h-11 rounded-2xl bg-gradient-to-r from-blue-600 to-cyan-500 disabled:opacity-60 text-white text-sm font-display font-bold shadow-md hover:opacity-95 active:scale-95 transition-all inline-flex items-center justify-center gap-2"
             >
-              Confirm
+              {creating && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>{creating ? "Creating..." : "Confirm"}</span>
             </button>
           </div>
         </form>
