@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   Play,
   Pause,
+  SkipBack,
   SkipForward,
   ListMusic,
   Plus,
@@ -19,6 +20,10 @@ interface YTPlayerInstance {
   playVideo: () => void;
   pauseVideo: () => void;
   loadVideoById: (id: string) => void;
+  loadPlaylist: (config: { list: string; listType: "playlist"; index?: number }) => void;
+  playVideoAt: (index: number) => void;
+  nextVideo: () => void;
+  previousVideo: () => void;
   setVolume: (vol: number) => void;
   mute: () => void;
   unMute: () => void;
@@ -29,7 +34,7 @@ interface YTNamespace {
   Player: new (
     element: HTMLElement | string,
     config: {
-      videoId: string;
+      videoId?: string;
       playerVars?: Record<string, string | number>;
       events?: {
         onReady?: (event: { target: YTPlayerInstance }) => void;
@@ -90,8 +95,10 @@ interface YouTubePlayerProps {
   queue: VideoItem[];
   volume: number;
   muted: boolean;
+  onOpenPicker: () => void;
   onOpenQueue: () => void;
   onTogglePlay: (nextPlaying: boolean) => void;
+  onPrev: () => void;
   onNext: () => void;
   onOpenVolume: () => void;
 }
@@ -101,14 +108,16 @@ export function YouTubePlayer({
   queue,
   volume,
   muted,
+  onOpenPicker,
   onOpenQueue,
   onTogglePlay,
+  onPrev,
   onNext,
   onOpenVolume,
 }: YouTubePlayerProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<YTPlayerInstance | null>(null);
-  const loadedVideoIdRef = useRef<string | null>(null);
+  const loadedSourceKeyRef = useRef<string | null>(null);
   const [playerReady, setPlayerReady] = useState(false);
 
   const onNextRef = useRef(onNext);
@@ -116,6 +125,17 @@ export function YouTubePlayer({
   const volumeRef = useRef(volume);
   const mutedRef = useRef(muted);
   const isPlayingRef = useRef(playback.isPlaying);
+
+  const activePlaylistId = playback.playlistId || null;
+  const activePlaylistIndex = playback.playlistIndex ?? 0;
+  const hasNativePlaylist = Boolean(activePlaylistId) && queue.length === 0;
+  const hasAnyMedia = Boolean(playback.currentVideoId || activePlaylistId);
+
+  const sourceKey = hasNativePlaylist
+    ? `pl:${activePlaylistId}:${activePlaylistIndex}`
+    : playback.currentVideoId
+    ? `vid:${playback.currentVideoId}`
+    : "";
 
   useEffect(() => {
     onNextRef.current = onNext;
@@ -131,7 +151,9 @@ export function YouTubePlayer({
       ? {
           id: playback.currentVideoId,
           queueItemId: "active",
-          title: `YouTube Video (${playback.currentVideoId})`,
+          title:
+            playback.playlistTitle ||
+            `YouTube Video (${playback.currentVideoId})`,
           channel: "YouTube",
           duration: "YouTube",
           thumbnail: "",
@@ -140,12 +162,24 @@ export function YouTubePlayer({
           addedAt: playback.updatedAt,
           isLive: false,
         }
+      : activePlaylistId
+      ? {
+          id: activePlaylistId,
+          queueItemId: "active-playlist",
+          title: playback.playlistTitle || `YouTube Playlist`,
+          channel: "YouTube Playlist",
+          duration: "Playlist",
+          thumbnail: "",
+          addedBy: playback.updatedBy,
+          addedById: "",
+          addedAt: playback.updatedAt,
+          isLive: false,
+        }
       : null);
 
-  // Initialize YouTube IFrame API when a video is active
+  // Initialize YouTube IFrame API for single video or native playlist
   useEffect(() => {
-    const videoId = playback.currentVideoId;
-    if (!videoId || !hostRef.current) {
+    if (!hasAnyMedia || !hostRef.current) {
       if (playerRef.current) {
         try {
           playerRef.current.destroy();
@@ -153,18 +187,31 @@ export function YouTubePlayer({
           // ignore
         }
         playerRef.current = null;
-        loadedVideoIdRef.current = null;
+        loadedSourceKeyRef.current = null;
         setPlayerReady(false);
       }
       return;
     }
 
-    // If player exists, swap video ID cleanly
+    // Swap source cleanly if player is already ready
     if (playerRef.current && playerReady) {
-      if (loadedVideoIdRef.current !== videoId) {
+      if (loadedSourceKeyRef.current !== sourceKey) {
         try {
-          playerRef.current.loadVideoById(videoId);
-          loadedVideoIdRef.current = videoId;
+          if (hasNativePlaylist && activePlaylistId) {
+            const prevKey = loadedSourceKeyRef.current ?? "";
+            if (prevKey.startsWith(`pl:${activePlaylistId}:`)) {
+              playerRef.current.playVideoAt(activePlaylistIndex);
+            } else {
+              playerRef.current.loadPlaylist({
+                listType: "playlist",
+                list: activePlaylistId,
+                index: activePlaylistIndex,
+              });
+            }
+          } else if (playback.currentVideoId) {
+            playerRef.current.loadVideoById(playback.currentVideoId);
+          }
+          loadedSourceKeyRef.current = sourceKey;
         } catch {
           // ignore
         }
@@ -181,19 +228,26 @@ export function YouTubePlayer({
       hostRef.current.innerHTML = "";
       hostRef.current.appendChild(mountEl);
 
+      const playerVars: Record<string, string | number> = {
+        autoplay: isPlayingRef.current ? 1 : 0,
+        controls: 1,
+        rel: 0,
+        modestbranding: 1,
+        playsinline: 1,
+      };
+      if (hasNativePlaylist && activePlaylistId) {
+        playerVars.listType = "playlist";
+        playerVars.list = activePlaylistId;
+        playerVars.index = activePlaylistIndex;
+      }
+
       playerRef.current = new YT.Player(mountEl, {
-        videoId,
-        playerVars: {
-          autoplay: isPlayingRef.current ? 1 : 0,
-          controls: 1,
-          rel: 0,
-          modestbranding: 1,
-          playsinline: 1,
-        },
+        videoId: hasNativePlaylist ? undefined : playback.currentVideoId ?? undefined,
+        playerVars,
         events: {
           onReady: (event) => {
             if (cancelled) return;
-            loadedVideoIdRef.current = videoId;
+            loadedSourceKeyRef.current = sourceKey;
             setPlayerReady(true);
             try {
               event.target.setVolume(volumeRef.current);
@@ -211,7 +265,9 @@ export function YouTubePlayer({
           },
           onStateChange: (event) => {
             if (event.data === YT.PlayerState.ENDED) {
-              onNextRef.current();
+              if (!hasNativePlaylist) {
+                onNextRef.current();
+              }
             } else if (event.data === YT.PlayerState.PLAYING) {
               if (!isPlayingRef.current) onTogglePlayRef.current(true);
             } else if (event.data === YT.PlayerState.PAUSED) {
@@ -225,7 +281,15 @@ export function YouTubePlayer({
     return () => {
       cancelled = true;
     };
-  }, [playback.currentVideoId, playerReady]);
+  }, [
+    hasAnyMedia,
+    hasNativePlaylist,
+    activePlaylistId,
+    activePlaylistIndex,
+    playback.currentVideoId,
+    sourceKey,
+    playerReady,
+  ]);
 
   // Cleanup player on unmount
   useEffect(() => {
@@ -270,19 +334,31 @@ export function YouTubePlayer({
     }
   }, [volume, muted, playerReady]);
 
+  const fallbackEmbedSrc = hasNativePlaylist && activePlaylistId
+    ? `https://www.youtube.com/embed/videoseries?list=${encodeURIComponent(
+        activePlaylistId
+      )}&index=${activePlaylistIndex}&rel=0&modestbranding=1&playsinline=1`
+    : playback.currentVideoId
+    ? `https://www.youtube.com/embed/${encodeURIComponent(
+        playback.currentVideoId
+      )}?rel=0&modestbranding=1&playsinline=1`
+    : "";
+
+  const canSkip = queue.length > 1 || Boolean(activePlaylistId);
+
   return (
     <div className="rounded-3xl bg-white dark:bg-[#0E1730] border border-slate-200 dark:border-white/10 overflow-hidden shadow-[0_8px_20px_-4px_rgba(15,23,42,0.14)]">
       {/* Player Stage */}
       <div className="relative aspect-video w-full bg-slate-900">
-        {playback.currentVideoId ? (
+        {hasAnyMedia ? (
           <>
             <div
               ref={hostRef}
               className="w-full h-full [&_iframe]:w-full [&_iframe]:h-full [&_iframe]:border-0"
             />
-            {!playerReady && (
+            {!playerReady && fallbackEmbedSrc && (
               <iframe
-                src={`https://www.youtube.com/embed/${playback.currentVideoId}?rel=0&modestbranding=1&playsinline=1`}
+                src={fallbackEmbedSrc}
                 title={currentVideo?.title ?? "YouTube video"}
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                 allowFullScreen
@@ -300,7 +376,7 @@ export function YouTubePlayer({
             </p>
             <button
               type="button"
-              onClick={onOpenQueue}
+              onClick={onOpenPicker}
               className="mt-5 inline-flex items-center gap-2 h-10 px-5 rounded-full bg-amber-300 hover:bg-amber-200 text-amber-950 text-sm font-display font-bold shadow-md transition-all active:scale-[0.98]"
             >
               <Plus className="w-4 h-4 stroke-[2.5]" />
@@ -311,9 +387,19 @@ export function YouTubePlayer({
       </div>
 
       {/* Synced Playback Control Bar */}
-      <div className="px-3.5 sm:px-4 py-2.5 bg-slate-50 dark:bg-[#0B132B] border-t border-slate-200 dark:border-white/10 flex items-center justify-between gap-3">
-        {/* Track Meta */}
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+      <div className="px-3 sm:px-4 py-2.5 bg-slate-50 dark:bg-[#0B132B] border-t border-slate-200 dark:border-white/10 flex items-center justify-between gap-2 sm:gap-3">
+        {/* Track Controls & Meta */}
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
+          <button
+            type="button"
+            disabled={!canSkip}
+            onClick={onPrev}
+            aria-label="Play previous video"
+            className="w-8 h-8 rounded-full bg-white dark:bg-white/10 hover:bg-slate-100 dark:hover:bg-white/20 border border-slate-200 dark:border-white/15 disabled:opacity-40 text-slate-700 dark:text-white flex items-center justify-center shrink-0 transition-colors"
+          >
+            <SkipBack className="w-3.5 h-3.5" />
+          </button>
+
           <button
             type="button"
             disabled={!currentVideo}
@@ -330,7 +416,7 @@ export function YouTubePlayer({
 
           <button
             type="button"
-            disabled={queue.length === 0}
+            disabled={!canSkip && queue.length === 0}
             onClick={onNext}
             aria-label="Play next video in queue"
             className="w-8 h-8 rounded-full bg-white dark:bg-white/10 hover:bg-slate-100 dark:hover:bg-white/20 border border-slate-200 dark:border-white/15 disabled:opacity-40 text-slate-700 dark:text-white flex items-center justify-center shrink-0 transition-colors"
@@ -338,7 +424,7 @@ export function YouTubePlayer({
             <SkipForward className="w-3.5 h-3.5" />
           </button>
 
-          <div className="min-w-0 pl-0.5">
+          <div className="min-w-0 pl-1">
             {currentVideo ? (
               <>
                 <div className="flex items-center gap-1.5 min-w-0">
@@ -353,6 +439,9 @@ export function YouTubePlayer({
                   </p>
                 </div>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  {activePlaylistId
+                    ? `Playlist · #${activePlaylistIndex + 1} · `
+                    : ""}
                   Added by {currentVideo.addedBy}
                 </p>
               </>
@@ -365,7 +454,7 @@ export function YouTubePlayer({
         </div>
 
         {/* Right Controls */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={onOpenVolume}
@@ -381,11 +470,24 @@ export function YouTubePlayer({
 
           <button
             type="button"
+            onClick={onOpenPicker}
+            title="Search YouTube or paste a link"
+            className="inline-flex items-center gap-1 h-8 px-2.5 rounded-full bg-amber-300 hover:bg-amber-200 text-amber-950 text-xs font-bold transition-colors"
+          >
+            <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+            <span className="hidden sm:inline">Add</span>
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenQueue}
-            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-white dark:bg-white/10 hover:bg-slate-100 dark:hover:bg-white/20 border border-slate-200 dark:border-white/15 text-xs font-bold text-slate-800 dark:text-white transition-colors"
+            title="Open Queue / Playlist Drawer"
+            className="inline-flex items-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-full bg-white dark:bg-white/10 hover:bg-slate-100 dark:hover:bg-white/20 border border-slate-200 dark:border-white/15 text-xs font-bold text-slate-800 dark:text-white transition-colors"
           >
             <ListMusic className="w-3.5 h-3.5 text-amber-500" />
-            <span className="font-mono">{queue.length}/20</span>
+            <span className="font-mono">
+              {hasNativePlaylist ? "LIST" : `${queue.length}/20`}
+            </span>
           </button>
         </div>
       </div>

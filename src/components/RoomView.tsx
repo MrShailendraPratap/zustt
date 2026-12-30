@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft,
@@ -13,18 +13,28 @@ import {
   Lock,
 } from "lucide-react";
 import { useApp } from "@/context/AppContext";
+import { useAuth } from "@/context/AuthContext";
 import { realtimeAdapter } from "@/lib/realtime";
+import {
+  addRoomQueueItem,
+  ensureRoomJoined,
+  publishRoomPlayback,
+  removeRoomQueueItem,
+  replaceRoomQueueItems,
+  subscribeToRoomPlayback,
+  subscribeToRoomQueue,
+} from "@/lib/room-sync";
 import { YouTubePlayer } from "@/components/YouTubePlayer";
 import { VoiceStage } from "@/components/VoiceStage";
 import { ChatPanel } from "@/components/ChatPanel";
-import { PlaylistModal } from "@/components/PlaylistModal";
+import { PlaylistModal, type PickerTab } from "@/components/PlaylistModal";
 import { RoomFunctionDrawer } from "@/components/RoomFunctionDrawer";
 import { RoomSettingsModal } from "@/components/RoomSettingsModal";
 import { VolumeSheet } from "@/components/VolumeSheet";
 import { ShareSheet } from "@/components/ShareSheet";
 import { ReportModal } from "@/components/ReportModal";
 import { PinPromptModal } from "@/components/PinPromptModal";
-import type { RoomTheme } from "@/types/room";
+import type { PlaybackState, RoomTheme, VideoItem } from "@/types/room";
 
 const THEME_CLASS: Record<RoomTheme, string> = {
   Brief: "room-theme-brief",
@@ -48,8 +58,11 @@ export function RoomView() {
     updateRoomSettings,
     addVideoToQueue,
     removeVideoFromQueue,
+    loadPlaylist,
     updatePlayback,
     playNextVideo,
+    playPreviousVideo,
+    applyRemoteRoomMedia,
     sendMessage,
     takeSeat,
     leaveSeat,
@@ -62,7 +75,10 @@ export function RoomView() {
     handleRealtimeEvent,
   } = useApp();
 
+  const { user, userProfile } = useAuth();
+
   const [playlistOpen, setPlaylistOpen] = useState(false);
+  const [pickerTab, setPickerTab] = useState<PickerTab>("search");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [volumeOpen, setVolumeOpen] = useState(false);
@@ -70,10 +86,50 @@ export function RoomView() {
   const [reportOpen, setReportOpen] = useState(false);
   const [draftText, setDraftText] = useState("");
   const [copiedId, setCopiedId] = useState(false);
+  const lastPlaybackFpRef = useRef<string>("");
+  const lastQueueFpRef = useRef<string>("");
+  const latestQueueRef = useRef<VideoItem[]>([]);
+  const latestPlaybackRef = useRef<PlaybackState | null>(null);
 
   const room = useMemo(
     () => state.rooms.find((r) => r.id === roomId) ?? null,
     [state.rooms, roomId]
+  );
+
+  useEffect(() => {
+    latestQueueRef.current = room?.queue ?? [];
+    latestPlaybackRef.current = room?.playback ?? null;
+  }, [room?.queue, room?.playback]);
+
+  const actorName =
+    userProfile?.displayName || user?.displayName || state.currentUser.name;
+
+  const buildPlaybackFp = useCallback(
+    (playback: PlaybackState) =>
+      JSON.stringify({
+        videoId: playback.currentVideoId ?? "",
+        playlistId: playback.playlistId ?? "",
+        playlistTitle: playback.playlistTitle ?? "",
+        playlistIndex: playback.playlistIndex ?? 0,
+        isPlaying: Boolean(playback.isPlaying),
+      }),
+    []
+  );
+
+  const buildQueueFp = useCallback(
+    (queue: VideoItem[]) => queue.map((v) => v.queueItemId).join("|"),
+    []
+  );
+
+  const syncPlaybackToCloud = useCallback(
+    (nextPlayback: PlaybackState) => {
+      if (!user || !roomId) return;
+      lastPlaybackFpRef.current = buildPlaybackFp(nextPlayback);
+      void publishRoomPlayback(roomId, user, actorName, nextPlayback, (msg) =>
+        showToast(msg, "warning")
+      );
+    },
+    [user, roomId, actorName, buildPlaybackFp, showToast]
   );
 
   // Ensure room exists once hydrated and record visit
@@ -96,6 +152,50 @@ export function RoomView() {
       realtimeAdapter.disconnect(roomId);
     };
   }, [roomId, handleRealtimeEvent]);
+
+  // Real-time Firestore room playback + queue subcollection sync (signed-in users only)
+  useEffect(() => {
+    if (!hydrated || !roomId || !user) return;
+    let cancelled = false;
+    let unsubPlayback: (() => void) | null = null;
+    let unsubQueue: (() => void) | null = null;
+
+    void ensureRoomJoined(roomId, user, actorName, latestPlaybackRef.current ?? undefined).then(
+      (joined) => {
+        if (cancelled || !joined) return;
+        unsubPlayback = subscribeToRoomPlayback(roomId, (media) => {
+          const nextPlayback: PlaybackState = {
+            currentVideoId: media.videoId || null,
+            playlistId: media.playlistId || null,
+            playlistTitle: media.playlistTitle || null,
+            playlistIndex: media.playlistIndex,
+            isPlaying: media.isPlaying,
+            currentTime: media.currentTime,
+            updatedAt: media.updatedAt,
+            updatedBy: media.updatedBy,
+          };
+          const fp = buildPlaybackFp(nextPlayback);
+          if (fp === lastPlaybackFpRef.current) return;
+          lastPlaybackFpRef.current = fp;
+          applyRemoteRoomMedia(roomId, latestQueueRef.current, nextPlayback);
+        });
+
+        unsubQueue = subscribeToRoomQueue(roomId, (remoteQueue) => {
+          const fp = buildQueueFp(remoteQueue);
+          if (fp === lastQueueFpRef.current) return;
+          lastQueueFpRef.current = fp;
+          if (!latestPlaybackRef.current) return;
+          applyRemoteRoomMedia(roomId, remoteQueue, latestPlaybackRef.current);
+        });
+      }
+    );
+
+    return () => {
+      cancelled = true;
+      unsubPlayback?.();
+      unsubQueue?.();
+    };
+  }, [hydrated, roomId, user, actorName, buildPlaybackFp, buildQueueFp, applyRemoteRoomMedia]);
 
   if (!hydrated || !room) {
     return (
@@ -132,6 +232,191 @@ export function RoomView() {
       window.setTimeout(() => setCopiedId(false), 1800);
     } catch {
       showToast(`Video ID: ${room.id}`, "info");
+    }
+  };
+
+  const openPicker = (tab: PickerTab) => {
+    setPickerTab(tab);
+    setPlaylistOpen(true);
+  };
+
+  const handleTogglePlay = (isPlaying: boolean) => {
+    const nextPlayback: PlaybackState = {
+      ...room.playback,
+      isPlaying,
+      updatedBy: actorName,
+      updatedAt: Date.now(),
+    };
+    updatePlayback(room.id, { isPlaying, updatedBy: actorName });
+    syncPlaybackToCloud(nextPlayback);
+  };
+
+  const handleAddVideo = (item: VideoItem, playNow = false): boolean => {
+    const added = addVideoToQueue(room.id, item, playNow);
+    if (!added) return false;
+    const nextQueue = [...room.queue, item];
+    const shouldStart =
+      playNow || (!room.playback.currentVideoId && !room.playback.playlistId);
+    if (user) {
+      lastQueueFpRef.current = buildQueueFp(nextQueue);
+      void addRoomQueueItem(room.id, user, actorName, item, (msg) =>
+        showToast(msg, "warning")
+      );
+    }
+    if (shouldStart) {
+      syncPlaybackToCloud({
+        currentVideoId: item.id,
+        playlistId: null,
+        playlistTitle: null,
+        playlistIndex: 0,
+        isPlaying: true,
+        currentTime: 0,
+        updatedAt: Date.now(),
+        updatedBy: actorName,
+      });
+    }
+    return true;
+  };
+
+  const handleLoadPlaylist = (payload: {
+    playlistId: string;
+    playlistTitle?: string;
+    items: VideoItem[];
+    initialVideoId?: string | null;
+  }) => {
+    const nextQueue = payload.items.slice(0, 20);
+    const nextPlayback: PlaybackState = {
+      currentVideoId: nextQueue[0]?.id ?? payload.initialVideoId ?? null,
+      playlistId: payload.playlistId,
+      playlistTitle: payload.playlistTitle ?? null,
+      playlistIndex: 0,
+      isPlaying: true,
+      currentTime: 0,
+      updatedAt: Date.now(),
+      updatedBy: actorName,
+    };
+    loadPlaylist(room.id, payload);
+    if (user) {
+      lastQueueFpRef.current = buildQueueFp(nextQueue);
+      void replaceRoomQueueItems(
+        room.id,
+        user,
+        actorName,
+        room.queue,
+        nextQueue,
+        (msg) => showToast(msg, "warning")
+      );
+    }
+    syncPlaybackToCloud(nextPlayback);
+  };
+
+  const handleRemoveVideo = (queueItemId: string) => {
+    const removed = room.queue.find((v) => v.queueItemId === queueItemId);
+    const nextQueue = room.queue.filter((v) => v.queueItemId !== queueItemId);
+    const removedCurrent =
+      removed &&
+      room.playback.currentVideoId === removed.id &&
+      !nextQueue.some((v) => v.id === removed.id);
+    removeVideoFromQueue(room.id, queueItemId);
+    if (user) {
+      lastQueueFpRef.current = buildQueueFp(nextQueue);
+      void removeRoomQueueItem(room.id, queueItemId, (msg) =>
+        showToast(msg, "warning")
+      );
+    }
+    if (removedCurrent) {
+      syncPlaybackToCloud({
+        currentVideoId: nextQueue[0]?.id ?? null,
+        playlistId: nextQueue.length > 0 ? room.playback.playlistId ?? null : null,
+        playlistTitle: nextQueue.length > 0 ? room.playback.playlistTitle ?? null : null,
+        playlistIndex: 0,
+        isPlaying: Boolean(nextQueue[0]),
+        currentTime: 0,
+        updatedAt: Date.now(),
+        updatedBy: actorName,
+      });
+    }
+  };
+
+  const handlePlayVideo = (videoId: string) => {
+    const idx = room.queue.findIndex((v) => v.id === videoId);
+    const nextPlayback: PlaybackState = {
+      ...room.playback,
+      currentVideoId: videoId,
+      playlistIndex: idx >= 0 ? idx : 0,
+      isPlaying: true,
+      currentTime: 0,
+      updatedAt: Date.now(),
+      updatedBy: actorName,
+    };
+    updatePlayback(room.id, {
+      currentVideoId: videoId,
+      playlistIndex: idx >= 0 ? idx : 0,
+      isPlaying: true,
+      currentTime: 0,
+      updatedBy: actorName,
+    });
+    syncPlaybackToCloud(nextPlayback);
+  };
+
+  const handlePrevVideo = () => {
+    playPreviousVideo(room.id);
+    if (room.queue.length > 0) {
+      const currentIdx = room.queue.findIndex(
+        (v) => v.id === room.playback.currentVideoId
+      );
+      const prevIdx =
+        currentIdx >= 0
+          ? (currentIdx - 1 + room.queue.length) % room.queue.length
+          : 0;
+      const prevVideo = room.queue[prevIdx];
+      syncPlaybackToCloud({
+        ...room.playback,
+        currentVideoId: prevVideo.id,
+        playlistIndex: prevIdx,
+        isPlaying: true,
+        currentTime: 0,
+        updatedAt: Date.now(),
+        updatedBy: actorName,
+      });
+    } else if (room.playback.playlistId) {
+      syncPlaybackToCloud({
+        ...room.playback,
+        playlistIndex: Math.max(0, (room.playback.playlistIndex ?? 0) - 1),
+        isPlaying: true,
+        currentTime: 0,
+        updatedAt: Date.now(),
+        updatedBy: actorName,
+      });
+    }
+  };
+
+  const handleNextVideo = () => {
+    playNextVideo(room.id);
+    if (room.queue.length > 0) {
+      const currentIdx = room.queue.findIndex(
+        (v) => v.id === room.playback.currentVideoId
+      );
+      const nextIdx = currentIdx >= 0 ? (currentIdx + 1) % room.queue.length : 0;
+      const nextVideo = room.queue[nextIdx];
+      syncPlaybackToCloud({
+        ...room.playback,
+        currentVideoId: nextVideo.id,
+        playlistIndex: nextIdx,
+        isPlaying: true,
+        currentTime: 0,
+        updatedAt: Date.now(),
+        updatedBy: actorName,
+      });
+    } else if (room.playback.playlistId) {
+      syncPlaybackToCloud({
+        ...room.playback,
+        playlistIndex: (room.playback.playlistIndex ?? 0) + 1,
+        isPlaying: true,
+        currentTime: 0,
+        updatedAt: Date.now(),
+        updatedBy: actorName,
+      });
     }
   };
 
@@ -240,14 +525,11 @@ export function RoomView() {
               queue={room.queue}
               volume={state.audio.videoVolume}
               muted={state.audio.videoMuted}
-              onOpenQueue={() => setPlaylistOpen(true)}
-              onTogglePlay={(isPlaying) =>
-                updatePlayback(room.id, {
-                  isPlaying,
-                  updatedBy: state.currentUser.name,
-                })
-              }
-              onNext={() => playNextVideo(room.id)}
+              onOpenPicker={() => openPicker("search")}
+              onOpenQueue={() => openPicker("queue")}
+              onTogglePlay={handleTogglePlay}
+              onPrev={handlePrevVideo}
+              onNext={handleNextVideo}
               onOpenVolume={() => setVolumeOpen(true)}
             />
 
@@ -303,21 +585,21 @@ export function RoomView() {
       {/* Modals & Drawers */}
       <PlaylistModal
         open={playlistOpen}
+        initialTab={pickerTab}
         onClose={() => setPlaylistOpen(false)}
         queue={room.queue}
         currentVideoId={room.playback.currentVideoId}
-        currentUserName={state.currentUser.name}
-        currentUserId={state.currentUser.id}
-        onAddVideo={(item, playNow) => addVideoToQueue(room.id, item, playNow)}
-        onRemoveVideo={(queueItemId) => removeVideoFromQueue(room.id, queueItemId)}
-        onPlayVideo={(videoId) => {
-          updatePlayback(room.id, {
-            currentVideoId: videoId,
-            isPlaying: true,
-            currentTime: 0,
-            updatedBy: state.currentUser.name,
-          });
-        }}
+        currentPlaylistId={room.playback.playlistId ?? null}
+        currentPlaylistTitle={room.playback.playlistTitle ?? null}
+        currentPlaylistIndex={room.playback.playlistIndex ?? 0}
+        currentUserName={actorName}
+        currentUserId={user?.uid || state.currentUser.id}
+        onAddVideo={handleAddVideo}
+        onLoadPlaylist={handleLoadPlaylist}
+        onRemoveVideo={handleRemoveVideo}
+        onPlayVideo={handlePlayVideo}
+        onPrevVideo={handlePrevVideo}
+        onNextVideo={handleNextVideo}
         onShowToast={showToast}
       />
 

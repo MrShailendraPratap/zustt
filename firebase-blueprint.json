@@ -111,6 +111,75 @@
         "read": { "type": "boolean" }
       },
       "required": ["senderId", "text", "createdAt", "read"]
+    },
+    "RoomMedia": {
+      "title": "Synced Video Room Media State",
+      "description": "Shared YouTube playback and playlist metadata for a Video Room with memberIds ACL.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "maxLength": 32, "pattern": "^[a-zA-Z0-9_-]{7,32}$" },
+        "hostId": { "type": "string", "maxLength": 128 },
+        "memberIds": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "items": { "type": "string" }
+        },
+        "videoId": { "type": "string", "maxLength": 11 },
+        "playlistId": { "type": "string", "maxLength": 64 },
+        "playlistTitle": { "type": "string", "maxLength": 200 },
+        "playlistIndex": { "type": "integer", "minimum": 0, "maximum": 2000 },
+        "isPlaying": { "type": "boolean" },
+        "currentTime": { "type": "number", "minimum": 0, "maximum": 86400 },
+        "updatedBy": { "type": "string", "maxLength": 100 },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "roomId",
+        "hostId",
+        "memberIds",
+        "videoId",
+        "playlistId",
+        "playlistTitle",
+        "playlistIndex",
+        "isPlaying",
+        "currentTime",
+        "updatedBy",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RoomQueueItem": {
+      "title": "Synced Room Queue Video Item",
+      "description": "Single immutable queued YouTube video stored under rooms/{roomId}/queue/{queueItemId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 11 },
+        "queueItemId": { "type": "string", "maxLength": 80 },
+        "title": { "type": "string", "maxLength": 200 },
+        "channel": { "type": "string", "maxLength": 120 },
+        "duration": { "type": "string", "maxLength": 24 },
+        "isLive": { "type": "boolean" },
+        "thumbnail": { "type": "string", "maxLength": 512 },
+        "addedBy": { "type": "string", "maxLength": 100 },
+        "addedById": { "type": "string", "maxLength": 128 },
+        "addedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "queueItemId",
+        "title",
+        "channel",
+        "duration",
+        "isLive",
+        "thumbnail",
+        "addedBy",
+        "addedById",
+        "addedAt"
+      ]
     }
   },
   "firestore": {
@@ -129,6 +198,14 @@
     "/chats/{chatId}/messages/{messageId}": {
       "schema": "DirectMessage",
       "description": "Messages inside a 1-on-1 chat accessible strictly to the two chat participants."
+    },
+    "/rooms/{roomId}": {
+      "schema": "RoomMedia",
+      "description": "Watch Room playback/playlist state with hostId & memberIds ACL and self-join-by-ID support."
+    },
+    "/rooms/{roomId}/queue/{queueItemId}": {
+      "schema": "RoomQueueItem",
+      "description": "Subcollection of queued YouTube videos inside a Watch Room with per-item attribution and O(1) validation."
     }
   }
 }

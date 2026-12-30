@@ -48,6 +48,9 @@ export interface VideoItem {
 
 export interface PlaybackState {
   currentVideoId: string | null;
+  playlistId?: string | null;
+  playlistTitle?: string | null;
+  playlistIndex?: number;
   isPlaying: boolean;
   currentTime: number;
   updatedAt: number;

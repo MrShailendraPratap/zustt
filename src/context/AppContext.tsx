@@ -43,8 +43,24 @@ type Action =
   | { type: "SET_QUEUE"; payload: { roomId: string; queue: VideoItem[] } }
   | { type: "ADD_VIDEO"; payload: { roomId: string; item: VideoItem; playNow?: boolean } }
   | { type: "REMOVE_VIDEO"; payload: { roomId: string; queueItemId: string } }
+  | {
+      type: "LOAD_PLAYLIST";
+      payload: {
+        roomId: string;
+        playlistId: string;
+        playlistTitle?: string | null;
+        items: VideoItem[];
+        initialVideoId?: string | null;
+        updatedBy: string;
+      };
+    }
   | { type: "UPDATE_PLAYBACK"; payload: { roomId: string; playback: Partial<PlaybackState> } }
   | { type: "PLAY_NEXT_VIDEO"; payload: { roomId: string } }
+  | { type: "PLAY_PREV_VIDEO"; payload: { roomId: string } }
+  | {
+      type: "APPLY_REMOTE_ROOM_MEDIA";
+      payload: { roomId: string; queue: VideoItem[]; playback: PlaybackState };
+    }
   | { type: "ADD_MESSAGE"; payload: { roomId: string; message: ChatMessage } }
   | { type: "TAKE_SEAT"; payload: { roomId: string; seatIndex: number; user: UserProfile } }
   | { type: "LEAVE_SEAT"; payload: { roomId: string; userId: string } }
@@ -184,13 +200,17 @@ function appReducer(state: PersistedState, action: Action): PersistedState {
         rooms: updateRoomById(state.rooms, roomId, (room) => {
           if (room.queue.length >= 20) return room;
           const nextQueue = [...room.queue, item];
-          const shouldStart = playNow || !room.playback.currentVideoId;
+          const shouldStart =
+            playNow || (!room.playback.currentVideoId && !room.playback.playlistId);
           return {
             ...room,
             queue: nextQueue,
             playback: shouldStart
               ? {
                   currentVideoId: item.id,
+                  playlistId: null,
+                  playlistTitle: null,
+                  playlistIndex: 0,
                   isPlaying: true,
                   currentTime: 0,
                   updatedAt: Date.now(),
@@ -219,6 +239,9 @@ function appReducer(state: PersistedState, action: Action): PersistedState {
             playback: removedCurrent
               ? {
                   currentVideoId: nextQueue[0]?.id ?? null,
+                  playlistId: nextQueue.length > 0 ? room.playback.playlistId ?? null : null,
+                  playlistTitle: nextQueue.length > 0 ? room.playback.playlistTitle ?? null : null,
+                  playlistIndex: 0,
                   isPlaying: Boolean(nextQueue[0]),
                   currentTime: 0,
                   updatedAt: Date.now(),
@@ -227,6 +250,29 @@ function appReducer(state: PersistedState, action: Action): PersistedState {
               : room.playback,
           };
         }),
+      };
+    }
+
+    case "LOAD_PLAYLIST": {
+      const { roomId, playlistId, playlistTitle, items, initialVideoId, updatedBy } =
+        action.payload;
+      const nextQueue = items.slice(0, 20);
+      return {
+        ...state,
+        rooms: updateRoomById(state.rooms, roomId, (room) => ({
+          ...room,
+          queue: nextQueue,
+          playback: {
+            currentVideoId: nextQueue[0]?.id ?? initialVideoId ?? null,
+            playlistId,
+            playlistTitle: playlistTitle ?? null,
+            playlistIndex: 0,
+            isPlaying: true,
+            currentTime: 0,
+            updatedAt: Date.now(),
+            updatedBy,
+          },
+        })),
       };
     }
 
@@ -251,10 +297,26 @@ function appReducer(state: PersistedState, action: Action): PersistedState {
         ...state,
         rooms: updateRoomById(state.rooms, roomId, (room) => {
           if (room.queue.length === 0) {
+            if (room.playback.playlistId) {
+              return {
+                ...room,
+                playback: {
+                  ...room.playback,
+                  playlistIndex: (room.playback.playlistIndex ?? 0) + 1,
+                  isPlaying: true,
+                  currentTime: 0,
+                  updatedAt: Date.now(),
+                  updatedBy: state.currentUser.name,
+                },
+              };
+            }
             return {
               ...room,
               playback: {
                 currentVideoId: null,
+                playlistId: null,
+                playlistTitle: null,
+                playlistIndex: 0,
                 isPlaying: false,
                 currentTime: 0,
                 updatedAt: Date.now(),
@@ -265,14 +327,14 @@ function appReducer(state: PersistedState, action: Action): PersistedState {
           const currentIdx = room.queue.findIndex(
             (v) => v.id === room.playback.currentVideoId
           );
-          const nextVideo =
-            currentIdx >= 0
-              ? room.queue[(currentIdx + 1) % room.queue.length]
-              : room.queue[0];
+          const nextIdx = currentIdx >= 0 ? (currentIdx + 1) % room.queue.length : 0;
+          const nextVideo = room.queue[nextIdx];
           return {
             ...room,
             playback: {
+              ...room.playback,
               currentVideoId: nextVideo.id,
+              playlistIndex: nextIdx,
               isPlaying: true,
               currentTime: 0,
               updatedAt: Date.now(),
@@ -280,6 +342,63 @@ function appReducer(state: PersistedState, action: Action): PersistedState {
             },
           };
         }),
+      };
+    }
+
+    case "PLAY_PREV_VIDEO": {
+      const { roomId } = action.payload;
+      return {
+        ...state,
+        rooms: updateRoomById(state.rooms, roomId, (room) => {
+          if (room.queue.length === 0) {
+            if (room.playback.playlistId) {
+              return {
+                ...room,
+                playback: {
+                  ...room.playback,
+                  playlistIndex: Math.max(0, (room.playback.playlistIndex ?? 0) - 1),
+                  isPlaying: true,
+                  currentTime: 0,
+                  updatedAt: Date.now(),
+                  updatedBy: state.currentUser.name,
+                },
+              };
+            }
+            return room;
+          }
+          const currentIdx = room.queue.findIndex(
+            (v) => v.id === room.playback.currentVideoId
+          );
+          const prevIdx =
+            currentIdx >= 0
+              ? (currentIdx - 1 + room.queue.length) % room.queue.length
+              : 0;
+          const prevVideo = room.queue[prevIdx];
+          return {
+            ...room,
+            playback: {
+              ...room.playback,
+              currentVideoId: prevVideo.id,
+              playlistIndex: prevIdx,
+              isPlaying: true,
+              currentTime: 0,
+              updatedAt: Date.now(),
+              updatedBy: state.currentUser.name,
+            },
+          };
+        }),
+      };
+    }
+
+    case "APPLY_REMOTE_ROOM_MEDIA": {
+      const { roomId, queue, playback } = action.payload;
+      return {
+        ...state,
+        rooms: updateRoomById(state.rooms, roomId, (room) => ({
+          ...room,
+          queue: queue.slice(0, 20),
+          playback,
+        })),
       };
     }
 
@@ -522,10 +641,26 @@ interface AppContextValue {
   toggleFollowRoom: (roomId: string) => void;
   unlockRoom: (roomId: string) => void;
   updateRoomSettings: (roomId: string, settings: Partial<RoomSettings>) => void;
+  setQueueItems: (roomId: string, queue: VideoItem[]) => void;
   addVideoToQueue: (roomId: string, item: VideoItem, playNow?: boolean) => boolean;
   removeVideoFromQueue: (roomId: string, queueItemId: string) => void;
+  loadPlaylist: (
+    roomId: string,
+    payload: {
+      playlistId: string;
+      playlistTitle?: string | null;
+      items: VideoItem[];
+      initialVideoId?: string | null;
+    }
+  ) => void;
   updatePlayback: (roomId: string, playback: Partial<PlaybackState>) => void;
   playNextVideo: (roomId: string) => void;
+  playPreviousVideo: (roomId: string) => void;
+  applyRemoteRoomMedia: (
+    roomId: string,
+    queue: VideoItem[],
+    playback: PlaybackState
+  ) => void;
   sendMessage: (roomId: string, text: string, imageUrl?: string) => void;
   takeSeat: (roomId: string, seatIndex: number) => void;
   leaveSeat: (roomId: string) => void;
@@ -756,6 +891,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [state.rooms]
   );
 
+  const setQueueItems = useCallback(
+    (roomId: string, queue: VideoItem[]) => {
+      const clamped = queue.slice(0, 20);
+      dispatch({ type: "SET_QUEUE", payload: { roomId, queue: clamped } });
+      realtimeAdapter.publish({
+        type: "queue:update",
+        roomId,
+        payload: clamped,
+      });
+    },
+    []
+  );
+
   const addVideoToQueue = useCallback(
     (roomId: string, item: VideoItem, playNow = false): boolean => {
       const room = state.rooms.find((r) => r.id === roomId);
@@ -793,6 +941,52 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [state.rooms, showToast]
   );
 
+  const loadPlaylist = useCallback(
+    (
+      roomId: string,
+      payload: {
+        playlistId: string;
+        playlistTitle?: string | null;
+        items: VideoItem[];
+        initialVideoId?: string | null;
+      }
+    ) => {
+      const clamped = payload.items.slice(0, 20);
+      const updatedBy = state.currentUser.name;
+      dispatch({
+        type: "LOAD_PLAYLIST",
+        payload: {
+          roomId,
+          playlistId: payload.playlistId,
+          playlistTitle: payload.playlistTitle ?? null,
+          items: clamped,
+          initialVideoId: payload.initialVideoId ?? null,
+          updatedBy,
+        },
+      });
+      realtimeAdapter.publish({
+        type: "queue:update",
+        roomId,
+        payload: clamped,
+      });
+      realtimeAdapter.publish({
+        type: "playback:update",
+        roomId,
+        payload: {
+          currentVideoId: clamped[0]?.id ?? payload.initialVideoId ?? null,
+          playlistId: payload.playlistId,
+          playlistTitle: payload.playlistTitle ?? null,
+          playlistIndex: 0,
+          isPlaying: true,
+          currentTime: 0,
+          updatedAt: Date.now(),
+          updatedBy,
+        },
+      });
+    },
+    [state.currentUser.name]
+  );
+
   const updatePlayback = useCallback(
     (roomId: string, playback: Partial<PlaybackState>) => {
       dispatch({ type: "UPDATE_PLAYBACK", payload: { roomId, playback } });
@@ -812,19 +1006,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     (roomId: string) => {
       dispatch({ type: "PLAY_NEXT_VIDEO", payload: { roomId } });
       const room = state.rooms.find((r) => r.id === roomId);
-      if (room && room.queue.length > 0) {
+      if (!room) return;
+      if (room.queue.length > 0) {
         const currentIdx = room.queue.findIndex(
           (v) => v.id === room.playback.currentVideoId
         );
-        const next =
-          currentIdx >= 0
-            ? room.queue[(currentIdx + 1) % room.queue.length]
-            : room.queue[0];
+        const nextIdx = currentIdx >= 0 ? (currentIdx + 1) % room.queue.length : 0;
+        const next = room.queue[nextIdx];
         realtimeAdapter.publish({
           type: "playback:update",
           roomId,
           payload: {
+            ...room.playback,
             currentVideoId: next.id,
+            playlistIndex: nextIdx,
             isPlaying: true,
             currentTime: 0,
             updatedAt: Date.now(),
@@ -832,9 +1027,78 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           },
         });
         showToast(`Now playing: ${next.title}`, "info");
+      } else if (room.playback.playlistId) {
+        realtimeAdapter.publish({
+          type: "playback:update",
+          roomId,
+          payload: {
+            ...room.playback,
+            playlistIndex: (room.playback.playlistIndex ?? 0) + 1,
+            isPlaying: true,
+            currentTime: 0,
+            updatedAt: Date.now(),
+            updatedBy: state.currentUser.name,
+          },
+        });
       }
     },
     [state.rooms, state.currentUser.name, showToast]
+  );
+
+  const playPreviousVideo = useCallback(
+    (roomId: string) => {
+      dispatch({ type: "PLAY_PREV_VIDEO", payload: { roomId } });
+      const room = state.rooms.find((r) => r.id === roomId);
+      if (!room) return;
+      if (room.queue.length > 0) {
+        const currentIdx = room.queue.findIndex(
+          (v) => v.id === room.playback.currentVideoId
+        );
+        const prevIdx =
+          currentIdx >= 0
+            ? (currentIdx - 1 + room.queue.length) % room.queue.length
+            : 0;
+        const prev = room.queue[prevIdx];
+        realtimeAdapter.publish({
+          type: "playback:update",
+          roomId,
+          payload: {
+            ...room.playback,
+            currentVideoId: prev.id,
+            playlistIndex: prevIdx,
+            isPlaying: true,
+            currentTime: 0,
+            updatedAt: Date.now(),
+            updatedBy: state.currentUser.name,
+          },
+        });
+        showToast(`Now playing: ${prev.title}`, "info");
+      } else if (room.playback.playlistId) {
+        realtimeAdapter.publish({
+          type: "playback:update",
+          roomId,
+          payload: {
+            ...room.playback,
+            playlistIndex: Math.max(0, (room.playback.playlistIndex ?? 0) - 1),
+            isPlaying: true,
+            currentTime: 0,
+            updatedAt: Date.now(),
+            updatedBy: state.currentUser.name,
+          },
+        });
+      }
+    },
+    [state.rooms, state.currentUser.name, showToast]
+  );
+
+  const applyRemoteRoomMedia = useCallback(
+    (roomId: string, queue: VideoItem[], playback: PlaybackState) => {
+      dispatch({
+        type: "APPLY_REMOTE_ROOM_MEDIA",
+        payload: { roomId, queue, playback },
+      });
+    },
+    []
   );
 
   const sendMessage = useCallback(
@@ -1042,10 +1306,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       toggleFollowRoom,
       unlockRoom,
       updateRoomSettings,
+      setQueueItems,
       addVideoToQueue,
       removeVideoFromQueue,
+      loadPlaylist,
       updatePlayback,
       playNextVideo,
+      playPreviousVideo,
+      applyRemoteRoomMedia,
       sendMessage,
       takeSeat,
       leaveSeat,
@@ -1074,10 +1342,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       toggleFollowRoom,
       unlockRoom,
       updateRoomSettings,
+      setQueueItems,
       addVideoToQueue,
       removeVideoFromQueue,
+      loadPlaylist,
       updatePlayback,
       playNextVideo,
+      playPreviousVideo,
+      applyRemoteRoomMedia,
       sendMessage,
       takeSeat,
       leaveSeat,
