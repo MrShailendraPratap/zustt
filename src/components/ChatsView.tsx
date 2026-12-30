@@ -365,7 +365,7 @@ export function ChatsView() {
       </div>
 
       {/* Main Responsive Split Container */}
-      <div className="rounded-3xl bg-white dark:bg-white/5 border border-slate-200/70 dark:border-white/10 shadow-[0_8px_30px_-6px_rgba(15,23,42,0.08)] overflow-hidden grid grid-cols-1 md:grid-cols-[310px_1fr] min-h-[540px] max-h-[calc(100vh-200px)] md:h-[min(620px,calc(100vh-210px))]">
+      <div className="rounded-3xl bg-white dark:bg-white/5 border border-slate-200/70 dark:border-white/10 shadow-[0_8px_30px_-6px_rgba(15,23,42,0.08)] overflow-hidden grid grid-cols-1 md:grid-cols-[220px_1fr] lg:grid-cols-[250px_1fr] xl:grid-cols-[310px_1fr] min-h-[540px] max-h-[calc(100vh-200px)] md:h-[min(620px,calc(100vh-210px))]">
         {/* LEFT PANE: Search + Conversation List */}
         <div
           className={`flex flex-col min-h-0 border-r border-slate-200/70 dark:border-white/10 ${

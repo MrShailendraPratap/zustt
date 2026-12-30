@@ -421,7 +421,7 @@ export function RoomView() {
   };
 
   return (
-    <div className={`min-h-screen lg:h-screen lg:overflow-hidden flex flex-col text-slate-900 dark:text-slate-100 transition-colors duration-300 ${themeClass}`}>
+    <div className={`min-h-screen md:h-screen md:overflow-hidden flex flex-col text-slate-900 dark:text-slate-100 transition-colors duration-300 ${themeClass}`}>
       {/* Top Room Header Bar */}
       <header className="sticky top-0 z-40 h-15 sm:h-16 px-3 sm:px-5 bg-white/85 dark:bg-[#0B132B]/85 backdrop-blur-xl border-b border-slate-200/70 dark:border-white/10 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
@@ -516,9 +516,9 @@ export function RoomView() {
       </header>
 
       {/* Main Responsive Stage + Side Chat Panel */}
-      <main className="flex-1 min-h-0 flex flex-col lg:flex-row lg:overflow-hidden">
+      <main className="flex-1 min-h-0 flex flex-col md:flex-row md:overflow-hidden">
         {/* Left: Centered Room Stage (Player + 12-Seat Voice Stage) */}
-        <div className="flex-1 min-w-0 lg:overflow-y-auto px-3 sm:px-5 lg:px-6 py-3 sm:py-4">
+        <div className="flex-1 min-w-0 md:overflow-y-auto px-3 sm:px-5 md:px-6 py-3 sm:py-4">
           <div className="max-w-3xl mx-auto space-y-3.5 sm:space-y-4">
             <YouTubePlayer
               playback={room.playback}
@@ -552,8 +552,8 @@ export function RoomView() {
           </div>
         </div>
 
-        {/* Right: Side Chat Panel (Desktop) / Stacked (Mobile) */}
-        <div className="w-full lg:w-[370px] xl:w-[400px] shrink-0 px-3 sm:px-5 lg:px-0 pb-4 lg:pb-0 lg:h-full">
+        {/* Right: Side Chat Panel (Desktop >= 768px) / Stacked (Mobile) */}
+        <div className="w-full md:w-[300px] lg:w-[360px] xl:w-[400px] shrink-0 px-3 sm:px-5 md:px-0 pb-4 md:pb-0 md:h-full">
           <ChatPanel
             messages={room.messages}
             announcement={room.settings.announcement}

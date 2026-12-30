@@ -290,8 +290,8 @@ export function LobbyView() {
 
   return (
     <div className="min-h-screen max-w-[1600px] mx-auto flex relative">
-      {/* 1. LEFT FIXED SIDEBAR (Desktop persistent ~240px) */}
-      <aside className="hidden lg:flex sticky top-0 left-0 z-30 h-screen w-[240px] shrink-0 bg-white/92 dark:bg-[#0B132B]/95 backdrop-blur-xl border-r border-slate-200/70 dark:border-white/10 flex-col justify-between p-4">
+      {/* 1. LEFT FIXED SIDEBAR (Desktop >= 768px, proportional width on md/lg/xl) */}
+      <aside className="hidden md:flex sticky top-0 left-0 z-30 h-screen w-[184px] lg:w-[220px] xl:w-[240px] shrink-0 bg-white/92 dark:bg-[#0B132B]/95 backdrop-blur-xl border-r border-slate-200/70 dark:border-white/10 flex-col justify-between p-3 lg:p-4">
         <div className="space-y-6">
           {/* Brand Header (Custom Uploaded Zustt Logo) */}
           <button
@@ -454,7 +454,7 @@ export function LobbyView() {
       {/* 2. CENTER MAIN AREA (Fluid) */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Mobile Header Bar (< lg) — Clean avatar, coin pill, Season, Events, Theme toggle */}
-        <header className="lg:hidden sticky top-0 z-30 backdrop-blur-md bg-white/88 dark:bg-[#0B132B]/88 border-b border-slate-200/60 dark:border-white/10 px-3 py-2.5">
+        <header className="md:hidden sticky top-0 z-30 backdrop-blur-md bg-white/88 dark:bg-[#0B132B]/88 border-b border-slate-200/60 dark:border-white/10 px-3 py-2.5">
           <div className="flex items-center justify-between gap-2 max-w-md mx-auto">
             <div className="flex items-center gap-2.5">
               <div ref={mobileProfileMenuRef} className="relative shrink-0">
@@ -617,8 +617,8 @@ export function LobbyView() {
           </div>
         </header>
 
-        {/* Desktop Sticky Top Header Bar (lg+) — Search, Coin Pill, Profile Pill Dropdown */}
-        <header className="hidden lg:flex sticky top-0 z-30 h-[72px] backdrop-blur-xl bg-white/82 dark:bg-[#0B132B]/82 border-b border-slate-200/70 dark:border-white/10 px-6 lg:px-8 items-center justify-between gap-4">
+        {/* Desktop Sticky Top Header Bar (md+ >= 768px) — Search, Coin Pill, Profile Pill Dropdown */}
+        <header className="hidden md:flex sticky top-0 z-30 h-[72px] backdrop-blur-xl bg-white/82 dark:bg-[#0B132B]/82 border-b border-slate-200/70 dark:border-white/10 px-4 lg:px-6 xl:px-8 items-center justify-between gap-3 lg:gap-4">
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -664,7 +664,7 @@ export function LobbyView() {
                 onClick={() => setProfileMenuOpen((prev) => !prev)}
                 aria-expanded={profileMenuOpen}
                 aria-label="Open account menu"
-                className="flex items-center gap-2.5 pl-1.5 pr-3 py-1 rounded-full bg-white dark:bg-white/5 border border-slate-200/80 dark:border-white/10 shadow-sm hover:border-sky-300 dark:hover:border-cyan-400/40 transition"
+                className="flex items-center gap-2 min-[900px]:gap-2.5 pl-1 pr-1 min-[900px]:pl-1.5 min-[900px]:pr-3 py-1 rounded-full bg-white dark:bg-white/5 border border-slate-200/80 dark:border-white/10 shadow-sm hover:border-sky-300 dark:hover:border-cyan-400/40 transition"
               >
                 <Avatar
                   initials={accountInitials}
@@ -673,10 +673,12 @@ export function LobbyView() {
                   size="xs"
                   className="!w-8 !h-8 !text-xs"
                 />
-                <span className="text-sm font-semibold text-slate-700 dark:text-slate-200 max-w-[120px] truncate">
+                <span className="hidden min-[900px]:inline text-sm font-semibold text-slate-700 dark:text-slate-200 max-w-[120px] truncate">
                   {accountName}
                 </span>
-                <SyncStatusBadge status={syncStatus} compact />
+                <span className="hidden min-[900px]:inline-flex">
+                  <SyncStatusBadge status={syncStatus} compact />
+                </span>
               </button>
 
               {profileMenuOpen && (
@@ -757,27 +759,27 @@ export function LobbyView() {
         </header>
 
         {/* Main Content Panel */}
-        <main className="flex-1 w-full max-w-md lg:max-w-none mx-auto px-4 pt-5 pb-32 lg:p-8 lg:pb-10 space-y-6">
+        <main className="flex-1 w-full max-w-md md:max-w-none mx-auto px-4 pt-5 pb-32 md:p-5 lg:p-6 xl:p-8 md:pb-10 space-y-6">
           {/* TAB: ZUSTT (Main Dashboard) */}
           {activeTab === "zustt" && (
             <section className="space-y-6">
-              {/* Dismissible Welcome Popup Banner — Desktop Top (lg+) */}
+              {/* Dismissible Welcome Popup Banner — Desktop Top (md+ >= 768px) */}
               {welcomeVisible && !state.welcomeBonusClaimed && (
-                <div className="hidden lg:flex relative overflow-hidden rounded-3xl bg-gradient-to-r from-cyan-400 via-sky-500 to-blue-600 text-white p-5 shadow-[0_12px_32px_-4px_rgba(56,189,248,0.35)] items-center justify-between gap-4 border border-white/30">
+                <div className="hidden md:flex relative overflow-hidden rounded-3xl bg-gradient-to-r from-cyan-400 via-sky-500 to-blue-600 text-white p-4 lg:p-5 shadow-[0_12px_32px_-4px_rgba(56,189,248,0.35)] items-center justify-between gap-3 lg:gap-4 border border-white/30">
                   <button
                     type="button"
                     onClick={openWelcomeModal}
-                    className="flex items-center gap-4 cursor-pointer flex-1 text-left"
+                    className="flex items-center gap-3 lg:gap-4 cursor-pointer flex-1 text-left min-w-0"
                   >
-                    <div className="w-12 h-12 rounded-2xl bg-amber-300 text-amber-950 font-display font-bold text-sm flex flex-col items-center justify-center shadow-md shrink-0 animate-float">
+                    <div className="w-11 h-11 lg:w-12 lg:h-12 rounded-2xl bg-amber-300 text-amber-950 font-display font-bold text-sm flex flex-col items-center justify-center shadow-md shrink-0 animate-float">
                       <span className="text-lg leading-none">✉️</span>
                       <span className="text-[9px] tracking-wider">HI~</span>
                     </div>
-                    <div>
-                      <h2 className="font-display text-lg sm:text-xl font-bold leading-tight drop-shadow-sm">
+                    <div className="min-w-0">
+                      <h2 className="font-display text-base lg:text-xl font-bold leading-tight drop-shadow-sm truncate">
                         Welcome To Zustt room
                       </h2>
-                      <p className="text-xs sm:text-sm text-white/90 font-medium mt-0.5">
+                      <p className="text-xs lg:text-sm text-white/90 font-medium mt-0.5">
                         Tap to open your welcome gift &amp; claim{" "}
                         <span className="font-bold text-amber-200">
                           +100 starter coins
@@ -786,11 +788,11 @@ export function LobbyView() {
                       </p>
                     </div>
                   </button>
-                  <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                  <div className="flex items-center gap-2 shrink-0 self-center">
                     <button
                       type="button"
                       onClick={openWelcomeModal}
-                      className="bg-white text-blue-700 font-display font-bold text-xs sm:text-sm px-4 py-2 rounded-full shadow hover:bg-sky-50 active:scale-95 transition"
+                      className="bg-white text-blue-700 font-display font-bold text-xs lg:text-sm px-3.5 lg:px-4 py-2 rounded-full shadow hover:bg-sky-50 active:scale-95 transition whitespace-nowrap"
                     >
                       Claim Gift
                     </button>
@@ -806,8 +808,8 @@ export function LobbyView() {
                 </div>
               )}
 
-              {/* MOBILE (< lg): Exact 3 Circular Quick-Action Buttons matching reference image */}
-              <div className="lg:hidden grid grid-cols-3 gap-3 text-center pt-3">
+              {/* MOBILE (< 768px): Exact 3 Circular Quick-Action Buttons matching reference image */}
+              <div className="md:hidden grid grid-cols-3 gap-3 text-center pt-3">
                 {/* Ranking */}
                 <button
                   type="button"
@@ -889,8 +891,8 @@ export function LobbyView() {
                 </button>
               </div>
 
-              {/* MOBILE (< lg): Exact Study Row + Video Room Banner matching reference image */}
-              <div className="lg:hidden space-y-4 pt-3">
+              {/* MOBILE (< 768px): Exact Study Row + Video Room Banner matching reference image */}
+              <div className="md:hidden space-y-4 pt-3">
                 <div className="flex items-center justify-between">
                   <h2 className="font-display text-[26px] font-bold tracking-tight text-slate-900 dark:text-white leading-none">
                     Study
@@ -966,8 +968,8 @@ export function LobbyView() {
                 </div>
               </div>
 
-              {/* DESKTOP (lg+): Top Row 3 Quick-Action Cards (Ranking, Tasks, Friends) */}
-              <div className="hidden lg:grid grid-cols-3 gap-4">
+              {/* DESKTOP (md+ >= 768px): Top Row 3 Quick-Action Cards (Ranking, Tasks, Friends) */}
+              <div className="hidden md:grid grid-cols-3 gap-2.5 lg:gap-4">
                 <button
                   type="button"
                   onClick={() =>
@@ -978,16 +980,16 @@ export function LobbyView() {
                       "linear-gradient(135deg,#8b5cf6,#ec4899)"
                     )
                   }
-                  className="group text-left rounded-3xl p-5 bg-white dark:bg-white/5 border border-slate-200/70 dark:border-white/10 shadow-[0_8px_30px_-6px_rgba(15,23,42,0.08)] hover:shadow-[0_10px_25px_-5px_rgba(15,23,42,0.12)] hover:-translate-y-0.5 transition-all flex items-center gap-4"
+                  className="group text-center min-[1100px]:text-left rounded-3xl p-3 lg:p-4 xl:p-5 bg-white dark:bg-white/5 border border-slate-200/70 dark:border-white/10 shadow-[0_8px_30px_-6px_rgba(15,23,42,0.08)] hover:shadow-[0_10px_25px_-5px_rgba(15,23,42,0.12)] hover:-translate-y-0.5 transition-all flex flex-col min-[1100px]:flex-row items-center gap-2 lg:gap-3 xl:gap-4"
                 >
-                  <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-amber-300 via-purple-500 to-fuchsia-500 flex items-center justify-center text-2xl shadow-md shrink-0 group-hover:scale-105 transition">
+                  <div className="w-11 h-11 lg:w-12 lg:h-12 xl:w-14 xl:h-14 rounded-2xl bg-gradient-to-br from-amber-300 via-purple-500 to-fuchsia-500 flex items-center justify-center text-xl xl:text-2xl shadow-md shrink-0 group-hover:scale-105 transition">
                     👑
                   </div>
-                  <div>
-                    <h3 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+                  <div className="min-w-0">
+                    <h3 className="font-display text-sm lg:text-base xl:text-lg font-bold text-slate-900 dark:text-white">
                       Ranking
                     </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                    <p className="text-[11px] xl:text-xs text-slate-500 dark:text-slate-400">
                       You are #14 globally
                     </p>
                   </div>
@@ -1003,17 +1005,17 @@ export function LobbyView() {
                       "linear-gradient(135deg,#0ea5e9,#2563eb)"
                     )
                   }
-                  className="group text-left rounded-3xl p-5 bg-white dark:bg-white/5 border border-slate-200/70 dark:border-white/10 shadow-[0_8px_30px_-6px_rgba(15,23,42,0.08)] hover:shadow-[0_10px_25px_-5px_rgba(15,23,42,0.12)] hover:-translate-y-0.5 transition-all flex items-center gap-4 relative"
+                  className="group text-center min-[1100px]:text-left rounded-3xl p-3 lg:p-4 xl:p-5 bg-white dark:bg-white/5 border border-slate-200/70 dark:border-white/10 shadow-[0_8px_30px_-6px_rgba(15,23,42,0.08)] hover:shadow-[0_10px_25px_-5px_rgba(15,23,42,0.12)] hover:-translate-y-0.5 transition-all flex flex-col min-[1100px]:flex-row items-center gap-2 lg:gap-3 xl:gap-4 relative"
                 >
-                  <span className="absolute top-3.5 right-3.5 w-2.5 h-2.5 rounded-full bg-rose-500" />
-                  <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-sky-400 to-indigo-600 flex items-center justify-center text-2xl shadow-md shrink-0 group-hover:scale-105 transition">
+                  <span className="absolute top-3 right-3 w-2.5 h-2.5 rounded-full bg-rose-500" />
+                  <div className="w-11 h-11 lg:w-12 lg:h-12 xl:w-14 xl:h-14 rounded-2xl bg-gradient-to-br from-sky-400 to-indigo-600 flex items-center justify-center text-xl xl:text-2xl shadow-md shrink-0 group-hover:scale-105 transition">
                     📋
                   </div>
-                  <div>
-                    <h3 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+                  <div className="min-w-0">
+                    <h3 className="font-display text-sm lg:text-base xl:text-lg font-bold text-slate-900 dark:text-white">
                       Tasks
                     </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                    <p className="text-[11px] xl:text-xs text-slate-500 dark:text-slate-400">
                       2 of 3 completed today
                     </p>
                   </div>
@@ -1029,63 +1031,63 @@ export function LobbyView() {
                       "linear-gradient(135deg,#10b981,#06b6d4)"
                     )
                   }
-                  className="group text-left rounded-3xl p-5 bg-white dark:bg-white/5 border border-slate-200/70 dark:border-white/10 shadow-[0_8px_30px_-6px_rgba(15,23,42,0.08)] hover:shadow-[0_10px_25px_-5px_rgba(15,23,42,0.12)] hover:-translate-y-0.5 transition-all flex items-center gap-4"
+                  className="group text-center min-[1100px]:text-left rounded-3xl p-3 lg:p-4 xl:p-5 bg-white dark:bg-white/5 border border-slate-200/70 dark:border-white/10 shadow-[0_8px_30px_-6px_rgba(15,23,42,0.08)] hover:shadow-[0_10px_25px_-5px_rgba(15,23,42,0.12)] hover:-translate-y-0.5 transition-all flex flex-col min-[1100px]:flex-row items-center gap-2 lg:gap-3 xl:gap-4"
                 >
-                  <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-emerald-400 to-cyan-500 flex items-center justify-center text-2xl shadow-md shrink-0 group-hover:scale-105 transition">
+                  <div className="w-11 h-11 lg:w-12 lg:h-12 xl:w-14 xl:h-14 rounded-2xl bg-gradient-to-br from-emerald-400 to-cyan-500 flex items-center justify-center text-xl xl:text-2xl shadow-md shrink-0 group-hover:scale-105 transition">
                     👥
                   </div>
-                  <div>
-                    <h3 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+                  <div className="min-w-0">
+                    <h3 className="font-display text-sm lg:text-base xl:text-lg font-bold text-slate-900 dark:text-white">
                       Friends
                     </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                    <p className="text-[11px] xl:text-xs text-slate-500 dark:text-slate-400">
                       3 friends online now
                     </p>
                   </div>
                 </button>
               </div>
 
-              {/* DESKTOP (lg+): Section Header Study + Study Room Button */}
-              <div className="hidden lg:flex items-center justify-between gap-4 pt-2 flex-wrap">
+              {/* DESKTOP (md+ >= 768px): Section Header Study + Study Room Button */}
+              <div className="hidden md:flex items-center justify-between gap-4 pt-2 flex-wrap">
                 <div>
-                  <h2 className="font-display text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+                  <h2 className="font-display text-2xl xl:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
                     Study
                   </h2>
-                  <p className="text-sm text-slate-500 dark:text-slate-400">
+                  <p className="text-xs xl:text-sm text-slate-500 dark:text-slate-400">
                     Collaborate, focus, and learn together in real time
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => switchTab("study")}
-                  className="flex items-center gap-2 bg-gradient-to-r from-[#0B1942] to-blue-700 dark:from-cyan-500 dark:to-blue-600 text-white font-display font-semibold text-sm px-5 py-2.5 rounded-2xl shadow-md hover:scale-105 active:scale-95 transition"
+                  className="flex items-center gap-2 bg-gradient-to-r from-[#0B1942] to-blue-700 dark:from-cyan-500 dark:to-blue-600 text-white font-display font-semibold text-xs xl:text-sm px-4 xl:px-5 py-2 xl:py-2.5 rounded-2xl shadow-md hover:scale-105 active:scale-95 transition"
                 >
                   <BookOpen className="w-4 h-4" />
                   <span>Study Room</span>
                 </button>
               </div>
 
-              {/* DESKTOP (lg+): Featured Banner Video Room */}
+              {/* DESKTOP (md+ >= 768px): Featured Banner Video Room */}
               <div
-                className="hidden lg:flex banner-shine relative overflow-hidden rounded-[2rem] p-8 lg:p-10 shadow-[0_10px_25px_-5px_rgba(15,23,42,0.16)] border border-white/25 items-center justify-between gap-6"
+                className="hidden md:flex banner-shine relative overflow-hidden rounded-[2rem] p-5 lg:p-7 xl:p-10 shadow-[0_10px_25px_-5px_rgba(15,23,42,0.16)] border border-white/25 items-center justify-between gap-4 lg:gap-6"
                 style={{
                   background:
                     "linear-gradient(135deg, #4f46e5 0%, #7c3aed 50%, #ec4899 100%)",
                 }}
               >
-                <div className="space-y-3 max-w-lg relative z-10">
+                <div className="space-y-2.5 lg:space-y-3 max-w-lg relative z-10 min-w-0">
                   <div className="inline-flex items-center gap-2 bg-white/20 backdrop-blur-md text-white font-display font-bold text-xs uppercase tracking-wider px-3 py-1 rounded-full">
                     <span className="w-2 h-2 rounded-full bg-emerald-300 animate-pulse" />
                     <span>Live HD</span>
                   </div>
-                  <h3 className="font-display text-3xl sm:text-4xl font-bold text-white drop-shadow">
+                  <h3 className="font-display text-2xl lg:text-3xl xl:text-4xl font-bold text-white drop-shadow">
                     Video Room
                   </h3>
-                  <p className="text-sm sm:text-base text-white/90 font-medium leading-relaxed">
+                  <p className="text-xs lg:text-sm xl:text-base text-white/90 font-medium leading-relaxed">
                     Join live study &amp; video hangouts. Watch synced YouTube videos,
                     take a voice seat, and keep your focus streak alive!
                   </p>
-                  <div className="pt-2 flex flex-wrap items-center gap-3">
+                  <div className="pt-1.5 flex flex-wrap items-center gap-2.5 lg:gap-3">
                     <button
                       type="button"
                       onClick={() =>
@@ -1093,15 +1095,15 @@ export function LobbyView() {
                           ? openRoomModal(featuredVideoRoom, 4)
                           : handleOpenCreate("Video")
                       }
-                      className="inline-flex items-center gap-2.5 bg-white text-indigo-700 font-display font-bold text-sm sm:text-base px-6 py-3 rounded-2xl shadow-lg hover:bg-amber-50 hover:scale-105 active:scale-95 transition"
+                      className="inline-flex items-center gap-2 bg-white text-indigo-700 font-display font-bold text-xs lg:text-sm xl:text-base px-4 lg:px-6 py-2.5 lg:py-3 rounded-2xl shadow-lg hover:bg-amber-50 hover:scale-105 active:scale-95 transition"
                     >
-                      <Play className="w-5 h-5 fill-current" />
+                      <Play className="w-4 h-4 lg:w-5 lg:h-5 fill-current" />
                       <span>Join Room</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => handleOpenCreate("Video")}
-                      className="inline-flex items-center gap-2 bg-white/15 hover:bg-white/25 backdrop-blur-md border border-white/30 text-white font-display font-semibold text-sm px-5 py-3 rounded-2xl transition"
+                      className="inline-flex items-center gap-1.5 lg:gap-2 bg-white/15 hover:bg-white/25 backdrop-blur-md border border-white/30 text-white font-display font-semibold text-xs lg:text-sm px-4 lg:px-5 py-2.5 lg:py-3 rounded-2xl transition"
                     >
                       <Plus className="w-4 h-4 stroke-[2.5]" />
                       <span>Create Room</span>
@@ -1110,10 +1112,10 @@ export function LobbyView() {
                 </div>
 
                 {/* Decorative Play Badge Graphic */}
-                <div className="relative z-10 self-center md:self-auto shrink-0 animate-float">
-                  <div className="w-28 h-28 sm:w-36 sm:h-36 lg:w-40 lg:h-40 rounded-[2rem] bg-white/15 backdrop-blur-lg border border-white/30 flex items-center justify-center shadow-2xl">
-                    <div className="w-18 h-18 sm:w-22 sm:h-22 lg:w-24 lg:h-24 rounded-full bg-gradient-to-br from-amber-300 to-orange-500 flex items-center justify-center shadow-xl">
-                      <Play className="w-9 h-9 sm:w-11 sm:h-11 text-white fill-current ml-1" />
+                <div className="relative z-10 self-center shrink-0 animate-float">
+                  <div className="w-20 h-20 lg:w-28 lg:h-28 xl:w-40 xl:h-40 rounded-[1.5rem] lg:rounded-[2rem] bg-white/15 backdrop-blur-lg border border-white/30 flex items-center justify-center shadow-2xl">
+                    <div className="w-12 h-12 lg:w-18 lg:h-18 xl:w-24 xl:h-24 rounded-full bg-gradient-to-br from-amber-300 to-orange-500 flex items-center justify-center shadow-xl">
+                      <Play className="w-6 h-6 lg:w-9 lg:h-9 xl:w-11 xl:h-11 text-white fill-current ml-0.5 lg:ml-1" />
                     </div>
                   </div>
                 </div>
@@ -1134,7 +1136,7 @@ export function LobbyView() {
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 min-[860px]:grid-cols-2 gap-3.5 xl:gap-4">
                   {state.rooms.slice(0, 4).map((room, idx) => (
                     <button
                       key={room.id}
@@ -1368,16 +1370,16 @@ export function LobbyView() {
         </main>
       </div>
 
-      {/* 3. RIGHT CONTEXTUAL SIDEBAR (~300px on xl screens) */}
-      <aside className="hidden xl:flex flex-col w-[300px] shrink-0 sticky top-0 h-screen overflow-y-auto border-l border-slate-200/70 dark:border-white/10 bg-white/70 dark:bg-[#0B132B]/70 backdrop-blur-xl p-5 space-y-6">
+      {/* 3. RIGHT CONTEXTUAL SIDEBAR (Desktop >= 768px, proportional width on md/lg/xl) */}
+      <aside className="hidden md:flex flex-col w-[210px] lg:w-[255px] xl:w-[300px] shrink-0 sticky top-0 h-screen overflow-y-auto border-l border-slate-200/70 dark:border-white/10 bg-white/70 dark:bg-[#0B132B]/70 backdrop-blur-xl p-3 lg:p-4 xl:p-5 space-y-5 xl:space-y-6">
         {/* Active Study Room Status Card */}
-        <div className="rounded-3xl p-5 bg-gradient-to-br from-sky-500 to-blue-600 text-white shadow-[0_10px_25px_-5px_rgba(15,23,42,0.14)] space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider bg-white/20 px-2.5 py-0.5 rounded-full flex items-center gap-1.5">
+        <div className="rounded-3xl p-4 xl:p-5 bg-gradient-to-br from-sky-500 to-blue-600 text-white shadow-[0_10px_25px_-5px_rgba(15,23,42,0.14)] space-y-3">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <span className="text-[10px] xl:text-[11px] font-bold uppercase tracking-wider bg-white/20 px-2.5 py-0.5 rounded-full flex items-center gap-1.5 whitespace-nowrap shrink-0">
               <span className="w-2 h-2 rounded-full bg-emerald-300 animate-pulse" />
               Live Now
             </span>
-            <span className="text-xs font-semibold text-white/90">
+            <span className="text-[11px] xl:text-xs font-semibold text-white/90 whitespace-nowrap shrink-0">
               {activeStudyRoom?.viewerCount ?? 18} online
             </span>
           </div>
@@ -1593,10 +1595,10 @@ export function LobbyView() {
         </div>
       </aside>
 
-      {/* Mobile Fixed Bottom Navigation Bar (< lg only) */}
+      {/* Mobile Fixed Bottom Navigation Bar (< 768px only) */}
       <nav
         aria-label="Mobile bottom navigation"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#0B132B]/95 backdrop-blur-lg border-t border-slate-200/80 dark:border-white/10 px-2 py-2 shadow-2xl"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#0B132B]/95 backdrop-blur-lg border-t border-slate-200/80 dark:border-white/10 px-2 py-2 shadow-2xl"
       >
         <div className="grid grid-cols-4 items-center text-center max-w-md mx-auto">
           <button
