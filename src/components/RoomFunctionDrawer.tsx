@@ -12,6 +12,8 @@ import {
   Volume2,
   Flag,
   LogOut,
+  Link2,
+  Hash,
 } from "lucide-react";
 import type { RoomMode } from "@/types/room";
 import { ROOM_MODES } from "@/lib/mock-data";
@@ -21,6 +23,8 @@ interface RoomFunctionDrawerProps {
   onClose: () => void;
   currentMode: RoomMode;
   onSwitchMode: (mode: RoomMode) => void;
+  onCopyLink?: () => void;
+  onCopyRoomId?: () => void;
   onInvite: () => void;
   onSettings: () => void;
   onVolume: () => void;
@@ -40,6 +44,8 @@ export function RoomFunctionDrawer({
   onClose,
   currentMode,
   onSwitchMode,
+  onCopyLink,
+  onCopyRoomId,
   onInvite,
   onSettings,
   onVolume,
@@ -49,6 +55,32 @@ export function RoomFunctionDrawer({
   if (!open) return null;
 
   const actions = [
+    ...(onCopyLink
+      ? [
+          {
+            label: "Copy Link",
+            icon: <Link2 className="w-5 h-5" />,
+            color: "text-[#00c8ff] bg-[#00c8ff]/12 border-[#00c8ff]/25",
+            onClick: () => {
+              onCopyLink();
+              onClose();
+            },
+          },
+        ]
+      : []),
+    ...(onCopyRoomId
+      ? [
+          {
+            label: "Copy Room ID",
+            icon: <Hash className="w-5 h-5" />,
+            color: "text-[#e5b869] bg-[#e5b869]/12 border-[#e5b869]/25",
+            onClick: () => {
+              onCopyRoomId();
+              onClose();
+            },
+          },
+        ]
+      : []),
     {
       label: "Invite Friends",
       icon: <UserPlus className="w-5 h-5" />,

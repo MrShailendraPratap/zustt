@@ -61,6 +61,9 @@ type Action =
       type: "APPLY_REMOTE_ROOM_MEDIA";
       payload: { roomId: string; queue: VideoItem[]; playback: PlaybackState };
     }
+  | { type: "SET_ROOM_HOST_ID"; payload: { roomId: string; hostId: string } }
+  | { type: "SET_ROOM_MESSAGES_REMOTE"; payload: { roomId: string; messages: ChatMessage[] } }
+  | { type: "REORDER_QUEUE"; payload: { roomId: string; queue: VideoItem[] } }
   | { type: "ADD_MESSAGE"; payload: { roomId: string; message: ChatMessage } }
   | { type: "TAKE_SEAT"; payload: { roomId: string; seatIndex: number; user: UserProfile } }
   | { type: "LEAVE_SEAT"; payload: { roomId: string; userId: string } }
@@ -402,6 +405,43 @@ function appReducer(state: PersistedState, action: Action): PersistedState {
       };
     }
 
+    case "SET_ROOM_HOST_ID": {
+      const { roomId, hostId } = action.payload;
+      if (!hostId) return state;
+      return {
+        ...state,
+        rooms: updateRoomById(state.rooms, roomId, (room) => ({
+          ...room,
+          hostId,
+        })),
+      };
+    }
+
+    case "SET_ROOM_MESSAGES_REMOTE": {
+      const { roomId, messages } = action.payload;
+      return {
+        ...state,
+        rooms: updateRoomById(state.rooms, roomId, (room) => ({
+          ...room,
+          messages: messages.slice(-200),
+        })),
+      };
+    }
+
+    case "REORDER_QUEUE": {
+      const { roomId, queue } = action.payload;
+      return {
+        ...state,
+        rooms: updateRoomById(state.rooms, roomId, (room) => ({
+          ...room,
+          queue: queue.slice(0, 20).map((item, idx) => ({
+            ...item,
+            position: idx,
+          })),
+        })),
+      };
+    }
+
     case "ADD_MESSAGE": {
       const { roomId, message } = action.payload;
       return {
@@ -661,6 +701,10 @@ interface AppContextValue {
     queue: VideoItem[],
     playback: PlaybackState
   ) => void;
+  setRemoteRoomHostId: (roomId: string, hostId: string) => void;
+  setRemoteRoomMessages: (roomId: string, messages: ChatMessage[]) => void;
+  setRemoteRoomSeats: (roomId: string, seats: Room["seats"]) => void;
+  reorderQueue: (roomId: string, queue: VideoItem[]) => void;
   sendMessage: (roomId: string, text: string, imageUrl?: string) => void;
   takeSeat: (roomId: string, seatIndex: number) => void;
   leaveSeat: (roomId: string) => void;
@@ -1101,6 +1145,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const setRemoteRoomHostId = useCallback((roomId: string, hostId: string) => {
+    dispatch({
+      type: "SET_ROOM_HOST_ID",
+      payload: { roomId, hostId },
+    });
+  }, []);
+
+  const setRemoteRoomMessages = useCallback(
+    (roomId: string, messages: ChatMessage[]) => {
+      dispatch({
+        type: "SET_ROOM_MESSAGES_REMOTE",
+        payload: { roomId, messages },
+      });
+    },
+    []
+  );
+
+  const setRemoteRoomSeats = useCallback(
+    (roomId: string, seats: Room["seats"]) => {
+      dispatch({
+        type: "SET_SEATS_REMOTE",
+        payload: { roomId, seats },
+      });
+    },
+    []
+  );
+
+  const reorderQueue = useCallback((roomId: string, queue: VideoItem[]) => {
+    dispatch({
+      type: "REORDER_QUEUE",
+      payload: { roomId, queue },
+    });
+  }, []);
+
   const sendMessage = useCallback(
     (roomId: string, text: string, imageUrl?: string) => {
       const mentions = Array.from(text.matchAll(/@([A-Za-z0-9_'\s]{2,20}?)(?=\s|$|[,.!?])/g)).map(
@@ -1314,6 +1392,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       playNextVideo,
       playPreviousVideo,
       applyRemoteRoomMedia,
+      setRemoteRoomHostId,
+      setRemoteRoomMessages,
+      setRemoteRoomSeats,
+      reorderQueue,
       sendMessage,
       takeSeat,
       leaveSeat,
@@ -1350,6 +1432,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       playNextVideo,
       playPreviousVideo,
       applyRemoteRoomMedia,
+      setRemoteRoomHostId,
+      setRemoteRoomMessages,
+      setRemoteRoomSeats,
+      reorderQueue,
       sendMessage,
       takeSeat,
       leaveSeat,

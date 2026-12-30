@@ -19,6 +19,9 @@ import {
   Compass,
   Mic,
   MicOff,
+  ArrowUp,
+  ArrowDown,
+  Lock,
 } from "lucide-react";
 import type { VideoItem } from "@/types/room";
 import {
@@ -101,6 +104,7 @@ interface PlaylistModalProps {
   currentPlaylistIndex?: number;
   currentUserName: string;
   currentUserId: string;
+  isHost?: boolean;
   onAddVideo: (item: VideoItem, playNow?: boolean) => boolean;
   onLoadPlaylist: (payload: {
     playlistId: string;
@@ -109,6 +113,7 @@ interface PlaylistModalProps {
     initialVideoId?: string | null;
   }) => void;
   onRemoveVideo: (queueItemId: string) => void;
+  onReorderQueue?: (nextQueue: VideoItem[]) => void;
   onPlayVideo: (videoId: string) => void;
   onPrevVideo: () => void;
   onNextVideo: () => void;
@@ -130,9 +135,11 @@ function PlaylistModalInner({
   currentPlaylistIndex = 0,
   currentUserName,
   currentUserId,
+  isHost = true,
   onAddVideo,
   onLoadPlaylist,
   onRemoveVideo,
+  onReorderQueue,
   onPlayVideo,
   onPrevVideo,
   onNextVideo,
@@ -278,6 +285,10 @@ function PlaylistModalInner({
     titleHint?: string,
     initialVideoId?: string | null
   ) => {
+    if (!isHost) {
+      onShowToast("Only the room host can load playlists.", "warning");
+      return;
+    }
     const res = await fetchYouTubePlaylistItems(
       playlistId,
       currentUserName,
@@ -315,6 +326,10 @@ function PlaylistModalInner({
 
   const handleAddPlaylistSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isHost) {
+      onShowToast("Only the room host can load playlists.", "warning");
+      return;
+    }
     setPlaylistError(null);
     const playlistId = extractYouTubePlaylistId(playlistInput);
     if (!playlistId) {
@@ -331,6 +346,10 @@ function PlaylistModalInner({
 
   const handlePasteSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isHost) {
+      onShowToast("Only the room host can add or play videos.", "warning");
+      return;
+    }
     setPasteError(null);
     const parsed = parseYouTubeInput(pasteInput);
     if (!parsed) {
@@ -465,6 +484,14 @@ function PlaylistModalInner({
             <span className="font-mono">{queue.length}/20</span>
           </button>
         </div>
+
+        {/* Non-Host Lock Notice */}
+        {!isHost && (
+          <div className="px-4 py-2 bg-amber-500/12 border-b border-amber-500/25 flex items-center gap-2 text-xs font-medium text-amber-200 shrink-0">
+            <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span>Synced with Host — Only the host can add, remove, or reorder videos.</span>
+          </div>
+        )}
 
         {/* Scrollable Body */}
         <div
@@ -830,10 +857,11 @@ function PlaylistModalInner({
                             {res.kind === "playlist" ? (
                               <button
                                 type="button"
+                                disabled={!isHost}
                                 onClick={() =>
                                   void handleLoadPlaylistId(res.id, res.title)
                                 }
-                                className="h-8 px-3 rounded-full bg-[#f1f1f1] hover:bg-white text-[#0f0f0f] text-xs font-semibold shrink-0 transition-colors"
+                                className="h-8 px-3 rounded-full bg-[#f1f1f1] hover:bg-white disabled:opacity-45 disabled:cursor-not-allowed text-[#0f0f0f] text-xs font-semibold shrink-0 transition-colors"
                               >
                                 Load Full Playlist
                               </button>
@@ -841,8 +869,9 @@ function PlaylistModalInner({
                               <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
                                 <button
                                   type="button"
-                                  disabled={isFull}
+                                  disabled={isFull || !isHost}
                                   onClick={() => {
+                                    if (!isHost) return;
                                     const item = createQueueItem(
                                       res.id,
                                       currentUserName,
@@ -858,15 +887,16 @@ function PlaylistModalInner({
                                     );
                                     onAddVideo(item, !currentVideoId);
                                   }}
-                                  className="inline-flex items-center gap-1 h-8 px-3 rounded-full bg-[#212121] hover:bg-[#303030] border border-white/10 text-xs font-semibold text-[#f1f1f1] disabled:opacity-45 transition-colors"
+                                  className="inline-flex items-center gap-1 h-8 px-3 rounded-full bg-[#212121] hover:bg-[#303030] border border-white/10 text-xs font-semibold text-[#f1f1f1] disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
                                 >
                                   <Plus className="w-3.5 h-3.5" />
                                   <span>Add</span>
                                 </button>
                                 <button
                                   type="button"
-                                  disabled={isFull && !existing}
+                                  disabled={(isFull && !existing) || !isHost}
                                   onClick={() => {
+                                    if (!isHost) return;
                                     if (existing) {
                                       onPlayVideo(existing.id);
                                       onClose();
@@ -889,7 +919,7 @@ function PlaylistModalInner({
                                       onClose();
                                     }
                                   }}
-                                  className="inline-flex items-center gap-1 h-8 px-3.5 rounded-full bg-[#f1f1f1] hover:bg-white text-[#0f0f0f] text-xs font-semibold disabled:opacity-45 transition-colors"
+                                  className="inline-flex items-center gap-1 h-8 px-3.5 rounded-full bg-[#f1f1f1] hover:bg-white text-[#0f0f0f] text-xs font-semibold disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
                                 >
                                   <Play className="w-3 h-3 fill-current" />
                                   <span>Play</span>
@@ -926,13 +956,14 @@ function PlaylistModalInner({
 
                 <input
                   type="text"
+                  disabled={!isHost}
                   value={playlistInput}
                   onChange={(e) => {
                     setPlaylistInput(e.target.value);
                     setPlaylistError(null);
                   }}
                   placeholder="https://www.youtube.com/playlist?list=PL..."
-                  className="w-full h-11 px-3.5 rounded-xl bg-[#171921] border border-[#2d3242] focus:border-[#e5b869] focus:outline-none text-sm text-white placeholder:text-[#687085]"
+                  className="w-full h-11 px-3.5 rounded-xl bg-[#171921] border border-[#2d3242] focus:border-[#e5b869] focus:outline-none disabled:opacity-50 text-sm text-white placeholder:text-[#687085]"
                 />
 
                 {playlistError && (
@@ -943,11 +974,11 @@ function PlaylistModalInner({
 
                 <button
                   type="submit"
-                  disabled={loadingPlaylist || !playlistInput.trim()}
-                  className="w-full h-11 rounded-xl bg-[#e5b869] hover:bg-[#f0ca82] disabled:opacity-50 text-[#0d0e12] text-sm font-bold flex items-center justify-center gap-2 transition-colors"
+                  disabled={!isHost || loadingPlaylist || !playlistInput.trim()}
+                  className="w-full h-11 rounded-xl bg-[#e5b869] hover:bg-[#f0ca82] disabled:opacity-50 disabled:cursor-not-allowed text-[#0d0e12] text-sm font-bold flex items-center justify-center gap-2 transition-colors"
                 >
                   {loadingPlaylist && <Loader2 className="w-4 h-4 animate-spin" />}
-                  <span>Load Full Playlist</span>
+                  <span>{isHost ? "Load Full Playlist" : "Host Only"}</span>
                 </button>
               </div>
 
@@ -979,14 +1010,15 @@ function PlaylistModalInner({
 
                 <input
                   type="text"
-                  autoFocus
+                  autoFocus={isHost}
+                  disabled={!isHost}
                   value={pasteInput}
                   onChange={(e) => {
                     setPasteInput(e.target.value);
                     setPasteError(null);
                   }}
                   placeholder="https://youtu.be/... or https://youtube.com/playlist?list=..."
-                  className="w-full h-11 px-3.5 rounded-xl bg-[#171921] border border-[#2d3242] focus:border-[#00c8ff] focus:outline-none text-sm text-white placeholder:text-[#687085]"
+                  className="w-full h-11 px-3.5 rounded-xl bg-[#171921] border border-[#2d3242] focus:border-[#00c8ff] focus:outline-none disabled:opacity-50 text-sm text-white placeholder:text-[#687085]"
                 />
 
                 {pasteInput.trim() && parsedPaste && (
@@ -1008,12 +1040,14 @@ function PlaylistModalInner({
 
                 <button
                   type="submit"
-                  disabled={pasteLoading || !pasteInput.trim()}
-                  className="w-full h-11 rounded-xl bg-[#00c8ff] hover:bg-[#24d3ff] disabled:opacity-50 text-[#0d0e12] text-sm font-bold flex items-center justify-center gap-2 transition-colors"
+                  disabled={!isHost || pasteLoading || !pasteInput.trim()}
+                  className="w-full h-11 rounded-xl bg-[#00c8ff] hover:bg-[#24d3ff] disabled:opacity-50 disabled:cursor-not-allowed text-[#0d0e12] text-sm font-bold flex items-center justify-center gap-2 transition-colors"
                 >
                   {pasteLoading && <Loader2 className="w-4 h-4 animate-spin" />}
                   <span>
-                    {parsedPaste?.kind === "playlist"
+                    {!isHost
+                      ? "Host Only"
+                      : parsedPaste?.kind === "playlist"
                       ? "Load Full Playlist"
                       : "Play in Room"}
                   </span>
@@ -1042,17 +1076,19 @@ function PlaylistModalInner({
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
+                      disabled={!isHost}
                       onClick={onPrevVideo}
                       aria-label="Previous video"
-                      className="w-8 h-8 rounded-lg bg-[#0d0e12] hover:bg-white/10 border border-[#2d3242] text-white flex items-center justify-center"
+                      className="w-8 h-8 rounded-lg bg-[#0d0e12] hover:bg-white/10 disabled:opacity-45 disabled:cursor-not-allowed border border-[#2d3242] text-white flex items-center justify-center"
                     >
                       <SkipBack className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="button"
+                      disabled={!isHost}
                       onClick={onNextVideo}
                       aria-label="Next video"
-                      className="w-8 h-8 rounded-lg bg-[#0d0e12] hover:bg-white/10 border border-[#2d3242] text-white flex items-center justify-center"
+                      className="w-8 h-8 rounded-lg bg-[#0d0e12] hover:bg-white/10 disabled:opacity-45 disabled:cursor-not-allowed border border-[#2d3242] text-white flex items-center justify-center"
                     >
                       <SkipForward className="w-3.5 h-3.5" />
                     </button>
@@ -1067,18 +1103,29 @@ function PlaylistModalInner({
                       ? "Playlist is streaming natively in the YouTube player. Use Previous / Next to skip tracks."
                       : "Your room queue is empty. Search YouTube, paste a link, or load a playlist."}
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab("search")}
-                    className="inline-flex items-center gap-1.5 px-4 h-9 rounded-xl bg-[#00c8ff] hover:bg-[#24d3ff] text-[#0d0e12] text-xs font-bold"
-                  >
-                    <Search className="w-3.5 h-3.5" />
-                    Search YouTube
-                  </button>
+                  {isHost && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("search")}
+                      className="inline-flex items-center gap-1.5 px-4 h-9 rounded-xl bg-[#00c8ff] hover:bg-[#24d3ff] text-[#0d0e12] text-xs font-bold"
+                    >
+                      <Search className="w-3.5 h-3.5" />
+                      Search YouTube
+                    </button>
+                  )}
                 </div>
               ) : (
                 queue.map((item, idx) => {
                   const isCurrent = item.id === currentVideoId;
+                  const moveItem = (dir: -1 | 1) => {
+                    if (!isHost || !onReorderQueue) return;
+                    const target = idx + dir;
+                    if (target < 0 || target >= queue.length) return;
+                    const next = [...queue];
+                    const [moved] = next.splice(idx, 1);
+                    next.splice(target, 0, moved);
+                    onReorderQueue(next);
+                  };
                   return (
                     <div
                       key={item.queueItemId}
@@ -1090,11 +1137,13 @@ function PlaylistModalInner({
                     >
                       <button
                         type="button"
+                        disabled={!isHost}
                         onClick={() => {
+                          if (!isHost) return;
                           onPlayVideo(item.id);
                           onClose();
                         }}
-                        className="relative w-24 aspect-video rounded-lg overflow-hidden bg-[#1e212b] shrink-0 group"
+                        className="relative w-24 aspect-video rounded-lg overflow-hidden bg-[#1e212b] shrink-0 group disabled:cursor-default"
                       >
                         <img
                           src={item.thumbnail}
@@ -1104,9 +1153,11 @@ function PlaylistModalInner({
                           }}
                           className="w-full h-full object-cover"
                         />
-                        <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-                          <Play className="w-5 h-5 text-white fill-white" />
-                        </div>
+                        {isHost && (
+                          <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                            <Play className="w-5 h-5 text-white fill-white" />
+                          </div>
+                        )}
                         <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/75 text-[9px] font-mono font-semibold text-white">
                           {item.isLive ? "LIVE" : item.duration}
                         </span>
@@ -1131,14 +1182,40 @@ function PlaylistModalInner({
                         </p>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => setPendingDelete(item)}
-                        aria-label={`Remove ${item.title}`}
-                        className="w-8 h-8 rounded-lg hover:bg-rose-500/15 text-[#9ca3b5] hover:text-rose-400 flex items-center justify-center shrink-0 transition-colors"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
+                      {isHost && (
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          {onReorderQueue && queue.length > 1 && (
+                            <div className="flex flex-col">
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => moveItem(-1)}
+                                aria-label={`Move ${item.title} up`}
+                                className="w-6 h-5 rounded hover:bg-white/10 disabled:opacity-30 text-[#9ca3b5] hover:text-white flex items-center justify-center transition-colors"
+                              >
+                                <ArrowUp className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === queue.length - 1}
+                                onClick={() => moveItem(1)}
+                                aria-label={`Move ${item.title} down`}
+                                className="w-6 h-5 rounded hover:bg-white/10 disabled:opacity-30 text-[#9ca3b5] hover:text-white flex items-center justify-center transition-colors"
+                              >
+                                <ArrowDown className="w-3 h-3" />
+                              </button>
+                            </div>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setPendingDelete(item)}
+                            aria-label={`Remove ${item.title}`}
+                            className="w-8 h-8 rounded-lg hover:bg-rose-500/15 text-[#9ca3b5] hover:text-rose-400 flex items-center justify-center shrink-0 transition-colors"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   );
                 })

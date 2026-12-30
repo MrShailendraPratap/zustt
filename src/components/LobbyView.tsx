@@ -104,6 +104,15 @@ export function LobbyView() {
     return () => document.removeEventListener("mousedown", handleOutside);
   }, [profileMenuOpen]);
 
+  // Support shareable links like https://zustt.vercel.app/?room=6085657
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const roomParam = new URLSearchParams(window.location.search).get("room")?.trim() ?? "";
+    if (/^[a-zA-Z0-9_-]{7,32}$/.test(roomParam)) {
+      router.replace(`/room/${encodeURIComponent(roomParam)}`);
+    }
+  }, [router]);
+
   const isDark = state.colorTheme === "dark";
 
   const accountName = useMemo(() => {

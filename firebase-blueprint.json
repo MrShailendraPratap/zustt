@@ -131,6 +131,10 @@
         "playlistIndex": { "type": "integer", "minimum": 0, "maximum": 2000 },
         "isPlaying": { "type": "boolean" },
         "currentTime": { "type": "number", "minimum": 0, "maximum": 86400 },
+        "quality": {
+          "type": "string",
+          "enum": ["default", "hd1080", "hd720", "large", "medium", "small"]
+        },
         "updatedBy": { "type": "string", "maxLength": 100 },
         "updatedByUid": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -152,9 +156,24 @@
         "updatedAt"
       ]
     },
+    "RoomMember": {
+      "title": "Live Room Member Presence",
+      "description": "Active member presence document inside rooms/{roomId}/members/{uid}, tracking 1-to-1 voice stage seat ownership.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "initial": { "type": "string", "maxLength": 2 },
+        "avatarColor": { "type": "string", "maxLength": 9 },
+        "seatIndex": { "type": "integer", "minimum": -1, "maximum": 11 },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "lastSeen": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "initial", "avatarColor", "seatIndex", "joinedAt", "lastSeen"]
+    },
     "RoomQueueItem": {
       "title": "Synced Room Queue Video Item",
-      "description": "Single immutable queued YouTube video stored under rooms/{roomId}/queue/{queueItemId}.",
+      "description": "Host-managed queued YouTube video stored under rooms/{roomId}/queue/{queueItemId}.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 11 },
@@ -166,6 +185,7 @@
         "thumbnail": { "type": "string", "maxLength": 512 },
         "addedBy": { "type": "string", "maxLength": 100 },
         "addedById": { "type": "string", "maxLength": 128 },
+        "position": { "type": "integer", "minimum": 0, "maximum": 19 },
         "addedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -178,8 +198,80 @@
         "thumbnail",
         "addedBy",
         "addedById",
+        "position",
         "addedAt"
       ]
+    },
+    "RoomMessage": {
+      "title": "Live Room Chat Message",
+      "description": "Real-time chat message posted inside rooms/{roomId}/messages/{messageId}.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 100 },
+        "senderInitial": { "type": "string", "maxLength": 2 },
+        "senderColor": { "type": "string", "maxLength": 9 },
+        "senderRole": { "type": "string", "enum": ["HOST", "MEMBER"] },
+        "senderLevel": { "type": "integer", "minimum": 1, "maximum": 999 },
+        "text": { "type": "string", "maxLength": 2000 },
+        "imageUrl": { "type": "string", "maxLength": 60000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "senderId",
+        "senderName",
+        "senderInitial",
+        "senderColor",
+        "senderRole",
+        "senderLevel",
+        "text",
+        "imageUrl",
+        "createdAt"
+      ]
+    },
+    "RoomSeat": {
+      "title": "Voice Stage Seat",
+      "description": "Occupied or locked voice stage seat (0..11) under rooms/{roomId}/seats/{seatNumber}.",
+      "type": "object",
+      "properties": {
+        "seatIndex": { "type": "integer", "minimum": 0, "maximum": 11 },
+        "status": { "type": "string", "enum": ["occupied", "locked"] },
+        "uid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 100 },
+        "initials": { "type": "string", "maxLength": 2 },
+        "avatarColor": { "type": "string", "maxLength": 9 },
+        "level": { "type": "integer", "minimum": 1, "maximum": 999 },
+        "role": { "type": "string", "enum": ["HOST", "MEMBER"] },
+        "isMuted": { "type": "boolean" },
+        "isSpeaking": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "seatIndex",
+        "status",
+        "uid",
+        "name",
+        "initials",
+        "avatarColor",
+        "level",
+        "role",
+        "isMuted",
+        "isSpeaking",
+        "updatedAt"
+      ]
+    },
+    "RoomSignal": {
+      "title": "WebRTC Voice Signaling Message",
+      "description": "Ephemeral WebRTC offer/answer/ICE candidate exchanged between seated room members.",
+      "type": "object",
+      "properties": {
+        "fromUid": { "type": "string", "maxLength": 128 },
+        "toUid": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["offer", "answer", "ice"] },
+        "payload": { "type": "string", "maxLength": 16000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromUid", "toUid", "type", "payload", "createdAt"]
     }
   },
   "firestore": {
@@ -201,11 +293,27 @@
     },
     "/rooms/{roomId}": {
       "schema": "RoomMedia",
-      "description": "Watch Room playback/playlist state with hostId & memberIds ACL and self-join-by-ID support."
+      "description": "Watch Room playback/playlist/quality state with host-only controls and self-join memberIds ACL."
+    },
+    "/rooms/{roomId}/members/{uid}": {
+      "schema": "RoomMember",
+      "description": "Live room member presence documents driving the real-time online count badge."
     },
     "/rooms/{roomId}/queue/{queueItemId}": {
       "schema": "RoomQueueItem",
-      "description": "Subcollection of queued YouTube videos inside a Watch Room with per-item attribution and O(1) validation."
+      "description": "Host-managed queue subcollection ordered by position with O(1) validation."
+    },
+    "/rooms/{roomId}/messages/{messageId}": {
+      "schema": "RoomMessage",
+      "description": "Real-time live room chat messages posted by joined room members."
+    },
+    "/rooms/{roomId}/seats/{seatNumber}": {
+      "schema": "RoomSeat",
+      "description": "12-seat voice stage presence documents (occupied or host-locked)."
+    },
+    "/rooms/{roomId}/signals/{signalId}": {
+      "schema": "RoomSignal",
+      "description": "Peer-to-peer WebRTC signaling messages readable/deletable strictly by the communicating peers."
     }
   }
 }

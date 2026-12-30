@@ -1,0 +1,464 @@
+import {
+  addDoc,
+  collection,
+  deleteDoc,
+  doc,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  where,
+  type Unsubscribe,
+} from "firebase/firestore";
+import { getFirebaseDb } from "@/lib/firebase";
+
+export type SignalKind = "offer" | "answer" | "ice";
+
+const ICE_SERVERS: RTCIceServer[] = [
+  { urls: "stun:stun.l.google.com:19302" },
+  { urls: "stun:stun1.l.google.com:19302" },
+];
+
+interface PeerEntry {
+  pc: RTCPeerConnection;
+  audioEl: HTMLAudioElement;
+  pendingIce: RTCIceCandidateInit[];
+  remoteDescSet: boolean;
+}
+
+export interface VoiceMeshOptions {
+  roomId: string;
+  myUid: string;
+  onSpeakingChange?: (speaking: boolean) => void;
+  onError?: (message: string) => void;
+}
+
+/**
+ * Peer-to-peer WebRTC audio mesh for seated Voice Stage members,
+ * using Firestore (`rooms/{roomId}/signals`) for signaling and public Google STUN servers.
+ */
+export class RoomVoiceMesh {
+  private roomId: string;
+  private myUid: string;
+  private onSpeakingChange?: (speaking: boolean) => void;
+  private onError?: (message: string) => void;
+
+  private peers = new Map<string, PeerEntry>();
+  private allowedPeerUids = new Set<string>();
+  private amISeated = false;
+  private localStream: MediaStream | null = null;
+  private audioContext: AudioContext | null = null;
+  private analyserTimer: number | null = null;
+  private unsubSignals: Unsubscribe | null = null;
+  private voiceMuted = false;
+  private voiceVolume = 85;
+  private micMuted = true;
+  private destroyed = false;
+  private lastSpeaking = false;
+
+  constructor(options: VoiceMeshOptions) {
+    this.roomId = options.roomId;
+    this.myUid = options.myUid;
+    this.onSpeakingChange = options.onSpeakingChange;
+    this.onError = options.onError;
+  }
+
+  start(): void {
+    // Signal listener is now started dynamically when the user takes a Voice Stage seat.
+  }
+
+  private startSignalListener(): void {
+    if (this.unsubSignals || this.destroyed) return;
+    const db = getFirebaseDb();
+    const q = query(
+      collection(db, "rooms", this.roomId, "signals"),
+      where("toUid", "==", this.myUid),
+      limit(50)
+    );
+
+    this.unsubSignals = onSnapshot(
+      q,
+      (snap) => {
+        for (const change of snap.docChanges()) {
+          if (change.type !== "added") continue;
+          const data = change.doc.data() as Record<string, unknown>;
+          const fromUid = String(data.fromUid ?? "");
+          const type = String(data.type ?? "") as SignalKind;
+          const rawPayload = String(data.payload ?? "");
+          void this.handleSignal(change.doc.id, fromUid, type, rawPayload);
+        }
+      },
+      () => {
+        // Ignore transient listener disconnects
+      }
+    );
+  }
+
+  private stopSignalListener(): void {
+    this.unsubSignals?.();
+    this.unsubSignals = null;
+  }
+
+  setSpeaker(muted: boolean, volume: number): void {
+    this.voiceMuted = muted;
+    this.voiceVolume = Math.max(0, Math.min(100, volume));
+    this.peers.forEach(({ audioEl }) => {
+      audioEl.muted = this.voiceMuted;
+      audioEl.volume = this.voiceMuted ? 0 : this.voiceVolume / 100;
+    });
+  }
+
+  async setMicMuted(muted: boolean): Promise<boolean> {
+    this.micMuted = muted;
+    if (muted) {
+      this.localStream?.getAudioTracks().forEach((track) => {
+        track.enabled = false;
+      });
+      this.reportSpeaking(false);
+      return true;
+    }
+
+    const ok = await this.ensureLocalAudio();
+    if (!ok) {
+      this.micMuted = true;
+      return false;
+    }
+
+    this.localStream?.getAudioTracks().forEach((track) => {
+      track.enabled = true;
+    });
+    return true;
+  }
+
+  syncSeatedPeers(peerUids: string[], amISeated: boolean): void {
+    if (this.destroyed) return;
+    this.amISeated = amISeated;
+
+    const targetSet = new Set(
+      amISeated ? peerUids.filter((uid) => uid && uid !== this.myUid) : []
+    );
+    this.allowedPeerUids = targetSet;
+
+    // Close departed peers (or all peers if we left the Voice Stage)
+    for (const uid of Array.from(this.peers.keys())) {
+      if (!targetSet.has(uid)) {
+        this.closePeer(uid);
+      }
+    }
+
+    if (!amISeated) {
+      this.stopSignalListener();
+      this.reportSpeaking(false);
+      return;
+    }
+
+    this.startSignalListener();
+
+    // Create connections for new seated peers (lower UID initiates offer to avoid glare)
+    for (const peerUid of targetSet) {
+      if (this.peers.has(peerUid)) continue;
+      const entry = this.getOrCreatePeer(peerUid);
+      if (this.myUid < peerUid) {
+        void this.createAndSendOffer(peerUid, entry);
+      }
+    }
+  }
+
+  destroy(): void {
+    this.destroyed = true;
+    this.unsubSignals?.();
+    this.unsubSignals = null;
+    if (this.analyserTimer !== null) {
+      window.clearInterval(this.analyserTimer);
+      this.analyserTimer = null;
+    }
+    try {
+      void this.audioContext?.close();
+    } catch {
+      // ignore
+    }
+    this.audioContext = null;
+
+    for (const uid of Array.from(this.peers.keys())) {
+      this.closePeer(uid);
+    }
+
+    this.localStream?.getTracks().forEach((t) => t.stop());
+    this.localStream = null;
+    this.reportSpeaking(false);
+  }
+
+  private async ensureLocalAudio(): Promise<boolean> {
+    if (this.localStream) return true;
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      this.onError?.("Microphone access is not supported in this browser.");
+      return false;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      if (this.destroyed) {
+        stream.getTracks().forEach((t) => t.stop());
+        return false;
+      }
+      this.localStream = stream;
+
+      // Attach local audio track to all existing peer connections & renegotiate if offerer
+      for (const [peerUid, entry] of this.peers.entries()) {
+        stream.getAudioTracks().forEach((track) => {
+          const alreadyAdded = entry.pc
+            .getSenders()
+            .some((s) => s.track && s.track.id === track.id);
+          if (!alreadyAdded) {
+            entry.pc.addTrack(track, stream);
+          }
+        });
+        if (this.myUid < peerUid) {
+          void this.createAndSendOffer(peerUid, entry);
+        }
+      }
+
+      this.startSpeakingDetector(stream);
+      return true;
+    } catch {
+      this.onError?.("Microphone permission denied. Enable mic access to speak.");
+      return false;
+    }
+  }
+
+  private startSpeakingDetector(stream: MediaStream): void {
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      this.audioContext = ctx;
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      source.connect(analyser);
+      const data = new Uint8Array(analyser.frequencyBinCount);
+
+      this.analyserTimer = window.setInterval(() => {
+        if (this.destroyed || this.micMuted) {
+          this.reportSpeaking(false);
+          return;
+        }
+        analyser.getByteFrequencyData(data);
+        let sum = 0;
+        for (let i = 0; i < data.length; i += 1) sum += data[i];
+        const avg = sum / data.length;
+        this.reportSpeaking(avg > 22);
+      }, 280);
+    } catch {
+      // Speaking detector is optional
+    }
+  }
+
+  private reportSpeaking(speaking: boolean): void {
+    if (speaking === this.lastSpeaking) return;
+    this.lastSpeaking = speaking;
+    this.onSpeakingChange?.(speaking);
+  }
+
+  private getOrCreatePeer(peerUid: string): PeerEntry {
+    const existing = this.peers.get(peerUid);
+    if (existing) return existing;
+
+    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    const audioEl = document.createElement("audio");
+    audioEl.autoplay = true;
+    audioEl.setAttribute("playsinline", "true");
+    audioEl.muted = this.voiceMuted;
+    audioEl.volume = this.voiceMuted ? 0 : this.voiceVolume / 100;
+    audioEl.style.display = "none";
+    document.body.appendChild(audioEl);
+
+    const entry: PeerEntry = {
+      pc,
+      audioEl,
+      pendingIce: [],
+      remoteDescSet: false,
+    };
+
+    if (this.localStream) {
+      this.localStream.getAudioTracks().forEach((track) => {
+        pc.addTrack(track, this.localStream!);
+      });
+    } else {
+      // Receive remote voice even before the user unmutes their mic
+      try {
+        pc.addTransceiver("audio", { direction: "recvonly" });
+      } catch {
+        // ignore older browsers
+      }
+    }
+
+    pc.onicecandidate = (event) => {
+      if (!event.candidate || this.destroyed) return;
+      void this.sendSignal(peerUid, "ice", event.candidate.toJSON());
+    };
+
+    pc.ontrack = (event) => {
+      const [remoteStream] = event.streams;
+      if (!remoteStream) return;
+      audioEl.srcObject = remoteStream;
+      audioEl.muted = this.voiceMuted;
+      audioEl.volume = this.voiceMuted ? 0 : this.voiceVolume / 100;
+      void audioEl.play().catch(() => {
+        // Browser may require a user gesture before unmuted autoplay
+      });
+    };
+
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === "failed" && this.myUid < peerUid && !this.destroyed) {
+        void this.createAndSendOffer(peerUid, entry);
+      }
+    };
+
+    this.peers.set(peerUid, entry);
+    return entry;
+  }
+
+  private async createAndSendOffer(peerUid: string, entry: PeerEntry): Promise<void> {
+    try {
+      const offer = await entry.pc.createOffer({ offerToReceiveAudio: true });
+      await entry.pc.setLocalDescription(offer);
+      await this.sendSignal(peerUid, "offer", offer);
+    } catch {
+      // ignore race conditions on rapid seat changes
+    }
+  }
+
+  private async handleSignal(
+    signalDocId: string,
+    fromUid: string,
+    type: SignalKind,
+    rawPayload: string
+  ): Promise<void> {
+    const db = getFirebaseDb();
+    // Delete consumed signal doc promptly so the subcollection stays clean
+    const cleanup = () =>
+      deleteDoc(doc(db, "rooms", this.roomId, "signals", signalDocId)).catch(() => undefined);
+
+    if (
+      !fromUid ||
+      fromUid === this.myUid ||
+      this.destroyed ||
+      !this.amISeated ||
+      !this.allowedPeerUids.has(fromUid)
+    ) {
+      await cleanup();
+      return;
+    }
+
+    let payload: unknown;
+    try {
+      payload = JSON.parse(rawPayload);
+    } catch {
+      await cleanup();
+      return;
+    }
+
+    const entry = this.getOrCreatePeer(fromUid);
+
+    try {
+      if (type === "offer") {
+        await entry.pc.setRemoteDescription(
+          new RTCSessionDescription(payload as RTCSessionDescriptionInit)
+        );
+        entry.remoteDescSet = true;
+        await this.flushIce(entry);
+        const answer = await entry.pc.createAnswer();
+        await entry.pc.setLocalDescription(answer);
+        await this.sendSignal(fromUid, "answer", answer);
+      } else if (type === "answer") {
+        if (entry.pc.signalingState === "have-local-offer") {
+          await entry.pc.setRemoteDescription(
+            new RTCSessionDescription(payload as RTCSessionDescriptionInit)
+          );
+          entry.remoteDescSet = true;
+          await this.flushIce(entry);
+        }
+      } else if (type === "ice") {
+        const candidate = payload as RTCIceCandidateInit;
+        if (entry.remoteDescSet) {
+          await entry.pc.addIceCandidate(new RTCIceCandidate(candidate));
+        } else {
+          entry.pendingIce.push(candidate);
+        }
+      }
+    } catch {
+      // Ignore stale SDP/ICE race errors
+    } finally {
+      await cleanup();
+    }
+  }
+
+  private async flushIce(entry: PeerEntry): Promise<void> {
+    while (entry.pendingIce.length > 0) {
+      const next = entry.pendingIce.shift();
+      if (!next) continue;
+      try {
+        await entry.pc.addIceCandidate(new RTCIceCandidate(next));
+      } catch {
+        // ignore stale candidate
+      }
+    }
+  }
+
+  private async sendSignal(
+    toUid: string,
+    type: SignalKind,
+    payload: unknown
+  ): Promise<void> {
+    if (
+      this.destroyed ||
+      !this.amISeated ||
+      !toUid ||
+      toUid === this.myUid ||
+      !this.allowedPeerUids.has(toUid)
+    ) {
+      return;
+    }
+    try {
+      const serialized = JSON.stringify(payload);
+      const maxLen = type === "ice" ? 2048 : 16000;
+      if (!serialized || serialized.length > maxLen) return;
+      const db = getFirebaseDb();
+      await addDoc(collection(db, "rooms", this.roomId, "signals"), {
+        fromUid: this.myUid,
+        toUid,
+        type,
+        payload: serialized,
+        createdAt: serverTimestamp(),
+      });
+    } catch {
+      // Ignore transient signaling errors
+    }
+  }
+
+  private closePeer(peerUid: string): void {
+    const entry = this.peers.get(peerUid);
+    if (!entry) return;
+    this.peers.delete(peerUid);
+    try {
+      entry.pc.close();
+    } catch {
+      // ignore
+    }
+    try {
+      entry.audioEl.srcObject = null;
+      entry.audioEl.remove();
+    } catch {
+      // ignore
+    }
+  }
+}

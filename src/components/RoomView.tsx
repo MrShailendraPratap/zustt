@@ -11,19 +11,35 @@ import {
   Volume2,
   UserPlus,
   Lock,
+  Link2,
 } from "lucide-react";
 import { useApp } from "@/context/AppContext";
 import { useAuth } from "@/context/AuthContext";
 import { realtimeAdapter } from "@/lib/realtime";
 import {
   addRoomQueueItem,
+  claimRoomSeat,
   ensureRoomJoined,
+  leaveRoomMember,
+  leaveRoomSeat,
   publishRoomPlayback,
   removeRoomQueueItem,
+  reorderRoomQueueItems,
   replaceRoomQueueItems,
+  sendRoomChatMessage,
+  setRoomSeatLocked,
+  subscribeToRoomMembers,
+  subscribeToRoomMessages,
   subscribeToRoomPlayback,
   subscribeToRoomQueue,
+  subscribeToRoomSeats,
+  updateRoomSeatMic,
+  updateRoomSeatSpeaking,
+  upsertRoomMember,
+  type RoomActor,
+  type RoomMemberPresence,
 } from "@/lib/room-sync";
+import { RoomVoiceMesh } from "@/lib/webrtc-voice";
 import { YouTubePlayer } from "@/components/YouTubePlayer";
 import { VoiceStage } from "@/components/VoiceStage";
 import { ChatPanel } from "@/components/ChatPanel";
@@ -34,7 +50,7 @@ import { VolumeSheet } from "@/components/VolumeSheet";
 import { ShareSheet } from "@/components/ShareSheet";
 import { ReportModal } from "@/components/ReportModal";
 import { PinPromptModal } from "@/components/PinPromptModal";
-import type { PlaybackState, RoomTheme, VideoItem } from "@/types/room";
+import type { PlaybackQuality, PlaybackState, RoomTheme, VideoItem } from "@/types/room";
 
 const THEME_CLASS: Record<RoomTheme, string> = {
   Brief: "room-theme-brief",
@@ -58,11 +74,15 @@ export function RoomView() {
     updateRoomSettings,
     addVideoToQueue,
     removeVideoFromQueue,
+    reorderQueue,
     loadPlaylist,
     updatePlayback,
     playNextVideo,
     playPreviousVideo,
     applyRemoteRoomMedia,
+    setRemoteRoomHostId,
+    setRemoteRoomMessages,
+    setRemoteRoomSeats,
     sendMessage,
     takeSeat,
     leaveSeat,
@@ -86,10 +106,21 @@ export function RoomView() {
   const [reportOpen, setReportOpen] = useState(false);
   const [draftText, setDraftText] = useState("");
   const [copiedId, setCopiedId] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [cloudSyncState, setCloudSyncState] = useState<{
+    key: string;
+    hostId: string;
+    members: RoomMemberPresence[];
+  }>({ key: "", hostId: "", members: [] });
+
   const lastPlaybackFpRef = useRef<string>("");
   const lastQueueFpRef = useRef<string>("");
   const latestQueueRef = useRef<VideoItem[]>([]);
   const latestPlaybackRef = useRef<PlaybackState | null>(null);
+  const mySeatIndexRef = useRef<number | null>(null);
+  const lastRemoteMicMutedRef = useRef<boolean | null>(null);
+  const isHostRef = useRef<boolean>(false);
+  const voiceMeshRef = useRef<RoomVoiceMesh | null>(null);
 
   const room = useMemo(
     () => state.rooms.find((r) => r.id === roomId) ?? null,
@@ -101,8 +132,47 @@ export function RoomView() {
     latestPlaybackRef.current = room?.playback ?? null;
   }, [room?.queue, room?.playback]);
 
+  const activeSyncKey = user && roomId ? `${user.uid}:${roomId}` : "";
+  const syncedWithCloud = Boolean(activeSyncKey && cloudSyncState.key === activeSyncKey);
+  const remoteHostId = syncedWithCloud ? cloudSyncState.hostId : "";
+  const liveMembers = syncedWithCloud ? cloudSyncState.members : [];
+
   const actorName =
     userProfile?.displayName || user?.displayName || state.currentUser.name;
+
+  const profileInitial = userProfile?.initial?.trim() ?? "";
+  const actorInitials = profileInitial
+    ? profileInitial.slice(0, 2).toUpperCase()
+    : (() => {
+        const parts = actorName.trim().split(/[\s._-]+/).filter(Boolean);
+        if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+        return actorName.trim().slice(0, 2).toUpperCase() || state.currentUser.initials;
+      })();
+
+  const roomActor = useMemo<RoomActor | null>(() => {
+    if (!user) return null;
+    return {
+      user,
+      displayName: actorName,
+      initials: actorInitials,
+      avatarColor: state.currentUser.avatarColor,
+      level: state.currentUser.level,
+    };
+  }, [user, actorName, actorInitials, state.currentUser.avatarColor, state.currentUser.level]);
+
+  const effectiveUserId = user?.uid || state.currentUser.id;
+  const effectiveHostId =
+    user && remoteHostId ? remoteHostId : room?.hostId ?? state.currentUser.id;
+  const isSyncedRoom = Boolean(user && syncedWithCloud && remoteHostId);
+  const isHost = user && remoteHostId
+    ? user.uid === remoteHostId
+    : room
+    ? room.hostId === state.currentUser.id
+    : false;
+
+  useEffect(() => {
+    isHostRef.current = isHost;
+  }, [isHost]);
 
   const buildPlaybackFp = useCallback(
     (playback: PlaybackState) =>
@@ -112,6 +182,8 @@ export function RoomView() {
         playlistTitle: playback.playlistTitle ?? "",
         playlistIndex: playback.playlistIndex ?? 0,
         isPlaying: Boolean(playback.isPlaying),
+        quality: playback.quality ?? "default",
+        timeBucket: Math.floor(playback.currentTime || 0),
       }),
     []
   );
@@ -124,12 +196,13 @@ export function RoomView() {
   const syncPlaybackToCloud = useCallback(
     (nextPlayback: PlaybackState) => {
       if (!user || !roomId) return;
+      if (isSyncedRoom && !isHost) return;
       lastPlaybackFpRef.current = buildPlaybackFp(nextPlayback);
       void publishRoomPlayback(roomId, user, actorName, nextPlayback, (msg) =>
         showToast(msg, "warning")
       );
     },
-    [user, roomId, actorName, buildPlaybackFp, showToast]
+    [user, roomId, actorName, isSyncedRoom, isHost, buildPlaybackFp, showToast]
   );
 
   // Ensure room exists once hydrated and record visit
@@ -142,7 +215,7 @@ export function RoomView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hydrated, roomId]);
 
-  // Connect modular real-time adapter for cross-tab/live event sync
+  // Connect modular real-time adapter for local cross-tab events (guest fallback)
   useEffect(() => {
     if (!roomId) return;
     realtimeAdapter.connect(roomId);
@@ -153,17 +226,77 @@ export function RoomView() {
     };
   }, [roomId, handleRealtimeEvent]);
 
-  // Real-time Firestore room playback + queue subcollection sync (signed-in users only)
+  // Real-time Firestore room sync: membership, playback, queue, chat, and voice seats
   useEffect(() => {
-    if (!hydrated || !roomId || !user) return;
+    if (!hydrated || !roomId || !user || !roomActor) return;
+
+    const syncKey = `${user.uid}:${roomId}`;
     let cancelled = false;
+    let joinedSuccessfully = false;
+    let unsubMembers: (() => void) | null = null;
     let unsubPlayback: (() => void) | null = null;
     let unsubQueue: (() => void) | null = null;
+    let unsubMessages: (() => void) | null = null;
+    let unsubSeats: (() => void) | null = null;
+
+    const cleanupPresence = () => {
+      if (!joinedSuccessfully) return;
+      const seatIdx = mySeatIndexRef.current;
+      mySeatIndexRef.current = null;
+      lastRemoteMicMutedRef.current = null;
+      void leaveRoomMember(roomId, user.uid, isHostRef.current, seatIdx);
+    };
+
+    const handlePageExit = () => {
+      cleanupPresence();
+    };
+
+    window.addEventListener("beforeunload", handlePageExit);
+    window.addEventListener("pagehide", handlePageExit);
 
     void ensureRoomJoined(roomId, user, actorName, latestPlaybackRef.current ?? undefined).then(
-      (joined) => {
+      async ({ joined, hostId, playback: initialMedia }) => {
         if (cancelled || !joined) return;
+        joinedSuccessfully = true;
+        isHostRef.current = hostId ? user.uid === hostId : false;
+
+        setCloudSyncState({ key: syncKey, hostId, members: [] });
+        if (hostId) {
+          setRemoteRoomHostId(roomId, hostId);
+        }
+
+        if (initialMedia) {
+          const initialPlayback: PlaybackState = {
+            currentVideoId: initialMedia.videoId || null,
+            playlistId: initialMedia.playlistId || null,
+            playlistTitle: initialMedia.playlistTitle || null,
+            playlistIndex: initialMedia.playlistIndex,
+            isPlaying: initialMedia.isPlaying,
+            currentTime: initialMedia.currentTime,
+            quality: initialMedia.quality,
+            updatedAt: initialMedia.updatedAt,
+            updatedBy: initialMedia.updatedBy,
+          };
+          lastPlaybackFpRef.current = buildPlaybackFp(initialPlayback);
+          applyRemoteRoomMedia(roomId, latestQueueRef.current, initialPlayback);
+        }
+
+        await upsertRoomMember(roomId, roomActor);
+        if (cancelled) return;
+
+        unsubMembers = subscribeToRoomMembers(roomId, (members) => {
+          setCloudSyncState((prev) =>
+            prev.key === syncKey ? { ...prev, members } : prev
+          );
+        });
+
         unsubPlayback = subscribeToRoomPlayback(roomId, (media) => {
+          if (media.hostId) {
+            setCloudSyncState((prev) =>
+              prev.key === syncKey ? { ...prev, hostId: media.hostId } : prev
+            );
+            setRemoteRoomHostId(roomId, media.hostId);
+          }
           const nextPlayback: PlaybackState = {
             currentVideoId: media.videoId || null,
             playlistId: media.playlistId || null,
@@ -171,6 +304,7 @@ export function RoomView() {
             playlistIndex: media.playlistIndex,
             isPlaying: media.isPlaying,
             currentTime: media.currentTime,
+            quality: media.quality,
             updatedAt: media.updatedAt,
             updatedBy: media.updatedBy,
           };
@@ -187,15 +321,89 @@ export function RoomView() {
           if (!latestPlaybackRef.current) return;
           applyRemoteRoomMedia(roomId, remoteQueue, latestPlaybackRef.current);
         });
+
+        unsubMessages = subscribeToRoomMessages(roomId, (remoteMessages) => {
+          setRemoteRoomMessages(roomId, remoteMessages);
+        });
+
+        unsubSeats = subscribeToRoomSeats(roomId, (remoteSeats) => {
+          const mine = remoteSeats.find((s) => s.user?.id === user.uid);
+          mySeatIndexRef.current = mine ? mine.index : null;
+          setRemoteRoomSeats(roomId, remoteSeats);
+          const peerUids = remoteSeats
+            .filter((s) => s.status === "occupied" && s.user?.id)
+            .map((s) => s.user!.id);
+          voiceMeshRef.current?.syncSeatedPeers(peerUids, Boolean(mine));
+          const remoteMuted = mine ? Boolean(mine.isMuted) : null;
+          const prevRemoteMuted = lastRemoteMicMutedRef.current;
+          lastRemoteMicMutedRef.current = remoteMuted;
+          if (remoteMuted === true && prevRemoteMuted !== true) {
+            void voiceMeshRef.current?.setMicMuted(true);
+            updateAudio({ micMuted: true });
+          }
+        });
       }
     );
 
     return () => {
       cancelled = true;
+      window.removeEventListener("beforeunload", handlePageExit);
+      window.removeEventListener("pagehide", handlePageExit);
+      unsubMembers?.();
       unsubPlayback?.();
       unsubQueue?.();
+      unsubMessages?.();
+      unsubSeats?.();
+      cleanupPresence();
     };
-  }, [hydrated, roomId, user, actorName, buildPlaybackFp, buildQueueFp, applyRemoteRoomMedia]);
+  }, [
+    hydrated,
+    roomId,
+    user,
+    roomActor,
+    actorName,
+    buildPlaybackFp,
+    buildQueueFp,
+    applyRemoteRoomMedia,
+    setRemoteRoomHostId,
+    setRemoteRoomMessages,
+    setRemoteRoomSeats,
+    updateAudio,
+  ]);
+
+  // WebRTC peer-to-peer audio mesh lifecycle
+  useEffect(() => {
+    if (!hydrated || !roomId || !user) return;
+
+    const mesh = new RoomVoiceMesh({
+      roomId,
+      myUid: user.uid,
+      onSpeakingChange: (speaking) => {
+        if (mySeatIndexRef.current !== null) {
+          void updateRoomSeatSpeaking(roomId, mySeatIndexRef.current, speaking);
+        }
+      },
+      onError: (msg) => {
+        showToast(msg, "warning");
+      },
+    });
+    mesh.setSpeaker(state.audio.voiceMuted, state.audio.voiceVolume);
+    mesh.start();
+    voiceMeshRef.current = mesh;
+
+    return () => {
+      mesh.destroy();
+      if (voiceMeshRef.current === mesh) {
+        voiceMeshRef.current = null;
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrated, roomId, user?.uid, showToast]);
+
+  // Mirror local speaker mute/volume into WebRTC remote audio elements
+  useEffect(() => {
+    voiceMeshRef.current?.setSpeaker(state.audio.voiceMuted, state.audio.voiceVolume);
+  }, [state.audio.voiceMuted, state.audio.voiceVolume]);
 
   if (!hydrated || !room) {
     return (
@@ -214,7 +422,6 @@ export function RoomView() {
     );
   }
 
-  const isHost = room.hostId === state.currentUser.id;
   const needsPin =
     room.settings.hasPassword &&
     !isHost &&
@@ -223,15 +430,37 @@ export function RoomView() {
   const bannerDismissed = state.dismissedBannerRoomIds.includes(room.id);
   const themeClass = THEME_CLASS[room.settings.theme] ?? "room-theme-brief";
   const isDark = state.colorTheme === "dark";
+  const displayedMemberCount =
+    syncedWithCloud && liveMembers.length > 0 ? liveMembers.length : room.viewerCount;
+
+  const guardHostAction = (): boolean => {
+    if (isSyncedRoom && !isHost) {
+      showToast("Only the room host can control synced playback.", "warning");
+      return false;
+    }
+    return true;
+  };
 
   const handleCopyRoomId = async () => {
     try {
       await navigator.clipboard.writeText(room.id);
       setCopiedId(true);
-      showToast(`Copied Video ID: ${room.id}`, "success");
+      showToast(`Copied Room ID: ${room.id}`, "success");
       window.setTimeout(() => setCopiedId(false), 1800);
     } catch {
-      showToast(`Video ID: ${room.id}`, "info");
+      showToast(`Room ID: ${room.id}`, "info");
+    }
+  };
+
+  const handleCopyLink = async () => {
+    const shareUrl = `${window.location.origin}/room/${room.id}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedLink(true);
+      showToast("Copied room invite link!", "success");
+      window.setTimeout(() => setCopiedLink(false), 1800);
+    } catch {
+      showToast(shareUrl, "info");
     }
   };
 
@@ -240,18 +469,55 @@ export function RoomView() {
     setPlaylistOpen(true);
   };
 
-  const handleTogglePlay = (isPlaying: boolean) => {
+  const handleTogglePlay = (isPlaying: boolean, currentTime?: number) => {
+    if (!guardHostAction()) return;
+    const sec =
+      typeof currentTime === "number" && Number.isFinite(currentTime)
+        ? Math.max(0, currentTime)
+        : room.playback.currentTime;
     const nextPlayback: PlaybackState = {
       ...room.playback,
       isPlaying,
+      currentTime: sec,
       updatedBy: actorName,
       updatedAt: Date.now(),
     };
-    updatePlayback(room.id, { isPlaying, updatedBy: actorName });
+    updatePlayback(room.id, { isPlaying, currentTime: sec, updatedBy: actorName });
     syncPlaybackToCloud(nextPlayback);
   };
 
+  const handleSeek = (seconds: number) => {
+    if (!guardHostAction()) return;
+    const sec = Math.max(0, seconds);
+    const nextPlayback: PlaybackState = {
+      ...room.playback,
+      currentTime: sec,
+      updatedBy: actorName,
+      updatedAt: Date.now(),
+    };
+    updatePlayback(room.id, { currentTime: sec, updatedBy: actorName });
+    syncPlaybackToCloud(nextPlayback);
+  };
+
+  const handleQualityChange = (quality: PlaybackQuality) => {
+    if (!guardHostAction()) return;
+    const nextPlayback: PlaybackState = {
+      ...room.playback,
+      quality,
+      updatedBy: actorName,
+      updatedAt: Date.now(),
+    };
+    updatePlayback(room.id, { quality, updatedBy: actorName });
+    syncPlaybackToCloud(nextPlayback);
+    showToast(
+      `Playback quality set to ${quality === "default" ? "Auto" : quality.replace("hd", "")}`,
+      "info"
+    );
+  };
+
   const handleAddVideo = (item: VideoItem, playNow = false): boolean => {
+    if (!guardHostAction()) return false;
+    const position = room.queue.length;
     const added = addVideoToQueue(room.id, item, playNow);
     if (!added) return false;
     const nextQueue = [...room.queue, item];
@@ -259,7 +525,7 @@ export function RoomView() {
       playNow || (!room.playback.currentVideoId && !room.playback.playlistId);
     if (user) {
       lastQueueFpRef.current = buildQueueFp(nextQueue);
-      void addRoomQueueItem(room.id, user, actorName, item, (msg) =>
+      void addRoomQueueItem(room.id, user, actorName, item, position, (msg) =>
         showToast(msg, "warning")
       );
     }
@@ -271,6 +537,7 @@ export function RoomView() {
         playlistIndex: 0,
         isPlaying: true,
         currentTime: 0,
+        quality: room.playback.quality ?? "default",
         updatedAt: Date.now(),
         updatedBy: actorName,
       });
@@ -284,6 +551,7 @@ export function RoomView() {
     items: VideoItem[];
     initialVideoId?: string | null;
   }) => {
+    if (!guardHostAction()) return;
     const nextQueue = payload.items.slice(0, 20);
     const nextPlayback: PlaybackState = {
       currentVideoId: nextQueue[0]?.id ?? payload.initialVideoId ?? null,
@@ -292,6 +560,7 @@ export function RoomView() {
       playlistIndex: 0,
       isPlaying: true,
       currentTime: 0,
+      quality: room.playback.quality ?? "default",
       updatedAt: Date.now(),
       updatedBy: actorName,
     };
@@ -311,6 +580,7 @@ export function RoomView() {
   };
 
   const handleRemoveVideo = (queueItemId: string) => {
+    if (!guardHostAction()) return;
     const removed = room.queue.find((v) => v.queueItemId === queueItemId);
     const nextQueue = room.queue.filter((v) => v.queueItemId !== queueItemId);
     const removedCurrent =
@@ -332,13 +602,26 @@ export function RoomView() {
         playlistIndex: 0,
         isPlaying: Boolean(nextQueue[0]),
         currentTime: 0,
+        quality: room.playback.quality ?? "default",
         updatedAt: Date.now(),
         updatedBy: actorName,
       });
     }
   };
 
+  const handleReorderQueue = (nextQueue: VideoItem[]) => {
+    if (!guardHostAction()) return;
+    reorderQueue(room.id, nextQueue);
+    if (user) {
+      lastQueueFpRef.current = buildQueueFp(nextQueue);
+      void reorderRoomQueueItems(room.id, nextQueue, (msg) =>
+        showToast(msg, "warning")
+      );
+    }
+  };
+
   const handlePlayVideo = (videoId: string) => {
+    if (!guardHostAction()) return;
     const idx = room.queue.findIndex((v) => v.id === videoId);
     const nextPlayback: PlaybackState = {
       ...room.playback,
@@ -360,6 +643,7 @@ export function RoomView() {
   };
 
   const handlePrevVideo = () => {
+    if (!guardHostAction()) return;
     playPreviousVideo(room.id);
     if (room.queue.length > 0) {
       const currentIdx = room.queue.findIndex(
@@ -392,6 +676,7 @@ export function RoomView() {
   };
 
   const handleNextVideo = () => {
+    if (!guardHostAction()) return;
     playNextVideo(room.id);
     if (room.queue.length > 0) {
       const currentIdx = room.queue.findIndex(
@@ -420,6 +705,123 @@ export function RoomView() {
     }
   };
 
+  const handleToggleSpeaker = () => {
+    const next = !state.audio.voiceMuted;
+    updateAudio({ voiceMuted: next });
+    voiceMeshRef.current?.setSpeaker(next, state.audio.voiceVolume);
+    showToast(next ? "Room speaker muted" : "Room speaker unmuted", "info");
+  };
+
+  const handleToggleMic = async () => {
+    const nextMuted = !state.audio.micMuted;
+    if (voiceMeshRef.current) {
+      const ok = await voiceMeshRef.current.setMicMuted(nextMuted);
+      if (!ok) {
+        updateAudio({ micMuted: true });
+        if (mySeatIndexRef.current !== null && user) {
+          void updateRoomSeatMic(room.id, mySeatIndexRef.current, true);
+        }
+        return;
+      }
+    }
+    updateAudio({ micMuted: nextMuted });
+    if (mySeatIndexRef.current !== null && user) {
+      void updateRoomSeatMic(room.id, mySeatIndexRef.current, nextMuted);
+    }
+    showToast(nextMuted ? "Microphone muted" : "Microphone unmuted", "info");
+  };
+
+  const handleTakeSeat = (seatIndex: number) => {
+    if (user && roomActor) {
+      void claimRoomSeat(
+        room.id,
+        seatIndex,
+        roomActor,
+        isHost,
+        state.audio.micMuted,
+        mySeatIndexRef.current,
+        (msg) => showToast(msg, "warning")
+      ).then((ok) => {
+        if (ok) {
+          mySeatIndexRef.current = seatIndex;
+          showToast(`Joined Voice Seat #${seatIndex + 1}`, "success");
+        }
+      });
+      return;
+    }
+    takeSeat(room.id, seatIndex);
+  };
+
+  const handleLeaveSeat = () => {
+    if (user) {
+      if (mySeatIndexRef.current !== null) {
+        void leaveRoomSeat(room.id, mySeatIndexRef.current, user.uid);
+        mySeatIndexRef.current = null;
+        showToast("Left voice seat", "info");
+      }
+      return;
+    }
+    leaveSeat(room.id);
+  };
+
+  const handleKickSeat = (seatIndex: number) => {
+    if (user) {
+      const seat = room.seats[seatIndex];
+      void leaveRoomSeat(room.id, seatIndex, seat?.user?.id);
+      showToast(`Removed user from Seat #${seatIndex + 1}`, "warning");
+      return;
+    }
+    kickFromSeat(room.id, seatIndex);
+  };
+
+  const handleToggleMuteSeat = (seatIndex: number) => {
+    if (user) {
+      const seat = room.seats[seatIndex];
+      if (!seat || seat.status !== "occupied") return;
+      const isSelf = seat.user?.id === user.uid;
+      if (!isSelf) {
+        if (!isHost) return;
+        if (seat.isMuted) {
+          showToast("Only the seated user can unmute their own microphone.", "info");
+          return;
+        }
+        void updateRoomSeatMic(room.id, seatIndex, true);
+        showToast(`Muted ${seat.user?.name ?? "member"}`, "info");
+        return;
+      }
+      const nextMuted = !seat.isMuted;
+      void updateRoomSeatMic(room.id, seatIndex, nextMuted);
+      updateAudio({ micMuted: nextMuted });
+      void voiceMeshRef.current?.setMicMuted(nextMuted);
+      return;
+    }
+    toggleSeatMute(room.id, seatIndex);
+  };
+
+  const handleToggleLockSeat = (seatIndex: number) => {
+    if (user) {
+      const seat = room.seats[seatIndex];
+      const nextLocked = seat?.status !== "locked";
+      void setRoomSeatLocked(room.id, seatIndex, nextLocked, seat?.user?.id);
+      showToast(
+        nextLocked ? `Locked Seat #${seatIndex + 1}` : `Unlocked Seat #${seatIndex + 1}`,
+        "info"
+      );
+      return;
+    }
+    toggleSeatLock(room.id, seatIndex);
+  };
+
+  const handleSendMessage = (text: string, imageUrl?: string) => {
+    if (user && roomActor) {
+      void sendRoomChatMessage(room.id, roomActor, isHost, text, imageUrl, (msg) =>
+        showToast(msg, "warning")
+      );
+      return;
+    }
+    sendMessage(room.id, text, imageUrl);
+  };
+
   return (
     <div className={`min-h-screen md:h-screen md:overflow-hidden flex flex-col text-slate-900 dark:text-slate-100 transition-colors duration-300 ${themeClass}`}>
       {/* Top Room Header Bar */}
@@ -443,10 +845,11 @@ export function RoomView() {
                 <Lock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
               )}
             </div>
-            <div className="flex items-center gap-2 mt-0.5">
+            <div className="flex items-center gap-1.5 sm:gap-2 mt-0.5">
               <button
                 type="button"
                 onClick={handleCopyRoomId}
+                title="Copy Room ID"
                 className="inline-flex items-center gap-1 text-[11px] font-mono text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-cyan-400 transition-colors"
               >
                 Video ID: {room.id}
@@ -455,6 +858,20 @@ export function RoomView() {
                 ) : (
                   <Copy className="w-2.5 h-2.5" />
                 )}
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyLink}
+                title="Copy shareable room link"
+                aria-label="Copy room link"
+                className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-white/10 hover:bg-sky-100 dark:hover:bg-cyan-500/20 text-slate-600 dark:text-slate-300 hover:text-blue-700 dark:hover:text-cyan-300 transition-colors"
+              >
+                {copiedLink ? (
+                  <Check className="w-2.5 h-2.5 text-emerald-500" />
+                ) : (
+                  <Link2 className="w-2.5 h-2.5" />
+                )}
+                <span className="hidden sm:inline">Copy Link</span>
               </button>
               <span className="hidden sm:inline-block px-2 py-0.5 rounded-full bg-sky-100 dark:bg-cyan-500/15 text-blue-700 dark:text-cyan-300 text-[10px] font-bold">
                 {room.settings.mode}
@@ -474,7 +891,7 @@ export function RoomView() {
           >
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
             <Users className="w-3.5 h-3.5 text-slate-500 dark:text-slate-300" />
-            {room.viewerCount}
+            {displayedMemberCount}
           </span>
 
           <button
@@ -525,9 +942,13 @@ export function RoomView() {
               queue={room.queue}
               volume={state.audio.videoVolume}
               muted={state.audio.videoMuted}
+              isHost={isHost}
+              isSyncedRoom={isSyncedRoom}
               onOpenPicker={() => openPicker("search")}
               onOpenQueue={() => openPicker("queue")}
               onTogglePlay={handleTogglePlay}
+              onSeek={handleSeek}
+              onQualityChange={handleQualityChange}
               onPrev={handlePrevVideo}
               onNext={handleNextVideo}
               onOpenVolume={() => setVolumeOpen(true)}
@@ -535,14 +956,14 @@ export function RoomView() {
 
             <VoiceStage
               seats={room.seats}
-              currentUserId={state.currentUser.id}
-              hostId={room.hostId}
+              currentUserId={effectiveUserId}
+              hostId={effectiveHostId}
               partnerSeatEnabled={room.settings.partnerSeatEnabled}
-              onTakeSeat={(seatIndex) => takeSeat(room.id, seatIndex)}
-              onLeaveSeat={() => leaveSeat(room.id)}
-              onKickSeat={(seatIndex) => kickFromSeat(room.id, seatIndex)}
-              onToggleMuteSeat={(seatIndex) => toggleSeatMute(room.id, seatIndex)}
-              onToggleLockSeat={(seatIndex) => toggleSeatLock(room.id, seatIndex)}
+              onTakeSeat={handleTakeSeat}
+              onLeaveSeat={handleLeaveSeat}
+              onKickSeat={handleKickSeat}
+              onToggleMuteSeat={handleToggleMuteSeat}
+              onToggleLockSeat={handleToggleLockSeat}
               onMentionUser={(name) => {
                 setDraftText((prev) =>
                   prev.includes(`@${name}`) ? prev : `${prev}${prev ? " " : ""}@${name} `
@@ -566,17 +987,9 @@ export function RoomView() {
             micMuted={state.audio.micMuted}
             draftText={draftText}
             onDraftChange={setDraftText}
-            onToggleSpeaker={() => {
-              const next = !state.audio.voiceMuted;
-              updateAudio({ voiceMuted: next });
-              showToast(next ? "Room speaker muted" : "Room speaker unmuted", "info");
-            }}
-            onToggleMic={() => {
-              const next = !state.audio.micMuted;
-              updateAudio({ micMuted: next });
-              showToast(next ? "Microphone muted" : "Microphone unmuted", "info");
-            }}
-            onSendMessage={(text, imageUrl) => sendMessage(room.id, text, imageUrl)}
+            onToggleSpeaker={handleToggleSpeaker}
+            onToggleMic={() => void handleToggleMic()}
+            onSendMessage={handleSendMessage}
             onShowToast={showToast}
           />
         </div>
@@ -593,10 +1006,12 @@ export function RoomView() {
         currentPlaylistTitle={room.playback.playlistTitle ?? null}
         currentPlaylistIndex={room.playback.playlistIndex ?? 0}
         currentUserName={actorName}
-        currentUserId={user?.uid || state.currentUser.id}
+        currentUserId={effectiveUserId}
+        isHost={!isSyncedRoom || isHost}
         onAddVideo={handleAddVideo}
         onLoadPlaylist={handleLoadPlaylist}
         onRemoveVideo={handleRemoveVideo}
+        onReorderQueue={handleReorderQueue}
         onPlayVideo={handlePlayVideo}
         onPrevVideo={handlePrevVideo}
         onNextVideo={handleNextVideo}
@@ -611,6 +1026,8 @@ export function RoomView() {
           updateRoomSettings(room.id, { mode });
           showToast(`Switched room mode to ${mode}`, "success");
         }}
+        onCopyLink={handleCopyLink}
+        onCopyRoomId={handleCopyRoomId}
         onInvite={() => setShareOpen(true)}
         onSettings={() => setSettingsOpen(true)}
         onVolume={() => setVolumeOpen(true)}

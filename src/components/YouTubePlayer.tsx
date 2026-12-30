@@ -12,8 +12,9 @@ import {
   Radio,
   Volume2,
   VolumeX,
+  Lock,
 } from "lucide-react";
-import type { PlaybackState, VideoItem } from "@/types/room";
+import type { PlaybackQuality, PlaybackState, VideoItem } from "@/types/room";
 
 interface YTPlayerInstance {
   destroy: () => void;
@@ -24,11 +25,23 @@ interface YTPlayerInstance {
   playVideoAt: (index: number) => void;
   nextVideo: () => void;
   previousVideo: () => void;
+  seekTo: (seconds: number, allowSeekAhead?: boolean) => void;
+  getCurrentTime: () => number;
+  setPlaybackQuality: (suggestedQuality: PlaybackQuality) => void;
   setVolume: (vol: number) => void;
   mute: () => void;
   unMute: () => void;
   getPlayerState: () => number;
 }
+
+const QUALITY_OPTIONS: Array<{ value: PlaybackQuality; label: string }> = [
+  { value: "default", label: "Auto" },
+  { value: "hd1080", label: "1080p" },
+  { value: "hd720", label: "720p" },
+  { value: "large", label: "480p" },
+  { value: "medium", label: "360p" },
+  { value: "small", label: "240p" },
+];
 
 interface YTNamespace {
   Player: new (
@@ -95,9 +108,13 @@ interface YouTubePlayerProps {
   queue: VideoItem[];
   volume: number;
   muted: boolean;
+  isHost?: boolean;
+  isSyncedRoom?: boolean;
   onOpenPicker: () => void;
   onOpenQueue: () => void;
-  onTogglePlay: (nextPlaying: boolean) => void;
+  onTogglePlay: (nextPlaying: boolean, currentTime?: number) => void;
+  onSeek?: (seconds: number) => void;
+  onQualityChange?: (quality: PlaybackQuality) => void;
   onPrev: () => void;
   onNext: () => void;
   onOpenVolume: () => void;
@@ -108,9 +125,13 @@ export function YouTubePlayer({
   queue,
   volume,
   muted,
+  isHost = true,
+  isSyncedRoom = false,
   onOpenPicker,
   onOpenQueue,
   onTogglePlay,
+  onSeek,
+  onQualityChange,
   onPrev,
   onNext,
   onOpenVolume,
@@ -118,13 +139,23 @@ export function YouTubePlayer({
   const hostRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<YTPlayerInstance | null>(null);
   const loadedSourceKeyRef = useRef<string | null>(null);
+  const lastReportedTimeRef = useRef<number>(0);
+  const lastReportedAtRef = useRef<number>(0);
   const [playerReady, setPlayerReady] = useState(false);
+
+  const controlsLocked = isSyncedRoom && !isHost;
 
   const onNextRef = useRef(onNext);
   const onTogglePlayRef = useRef(onTogglePlay);
+  const onSeekRef = useRef(onSeek);
+  const isHostRef = useRef(isHost);
+  const isSyncedRef = useRef(isSyncedRoom);
   const volumeRef = useRef(volume);
   const mutedRef = useRef(muted);
   const isPlayingRef = useRef(playback.isPlaying);
+  const currentTimeRef = useRef(playback.currentTime);
+  const updatedAtRef = useRef(playback.updatedAt);
+  const currentQualityRef = useRef<PlaybackQuality>(playback.quality ?? "default");
 
   const activePlaylistId = playback.playlistId || null;
   const activePlaylistIndex = playback.playlistIndex ?? 0;
@@ -140,10 +171,30 @@ export function YouTubePlayer({
   useEffect(() => {
     onNextRef.current = onNext;
     onTogglePlayRef.current = onTogglePlay;
+    onSeekRef.current = onSeek;
+    isHostRef.current = isHost;
+    isSyncedRef.current = isSyncedRoom;
     volumeRef.current = volume;
     mutedRef.current = muted;
     isPlayingRef.current = playback.isPlaying;
-  }, [onNext, onTogglePlay, volume, muted, playback.isPlaying]);
+    currentTimeRef.current = playback.currentTime;
+    updatedAtRef.current = playback.updatedAt;
+    currentQualityRef.current = playback.quality ?? "default";
+    lastReportedTimeRef.current = playback.currentTime;
+    lastReportedAtRef.current = playback.updatedAt;
+  }, [
+    onNext,
+    onTogglePlay,
+    onSeek,
+    isHost,
+    isSyncedRoom,
+    volume,
+    muted,
+    playback.isPlaying,
+    playback.currentTime,
+    playback.updatedAt,
+    playback.quality,
+  ]);
 
   const currentVideo =
     queue.find((v) => v.id === playback.currentVideoId) ??
@@ -256,22 +307,48 @@ export function YouTubePlayer({
               } else {
                 event.target.unMute();
               }
+              event.target.setPlaybackQuality(currentQualityRef.current);
+              if (isSyncedRef.current && !isHostRef.current) {
+                const elapsed = isPlayingRef.current
+                  ? Math.max(0, (Date.now() - updatedAtRef.current) / 1000)
+                  : 0;
+                const expected = currentTimeRef.current + elapsed;
+                if (expected > 1) {
+                  event.target.seekTo(expected, true);
+                }
+              }
               if (isPlayingRef.current) {
                 event.target.playVideo();
+              } else {
+                event.target.pauseVideo();
               }
             } catch {
               // ignore browser autoplay policies
             }
           },
           onStateChange: (event) => {
+            if (isSyncedRef.current && !isHostRef.current) {
+              // Non-hosts stay strictly synced with the host's Firestore state
+              return;
+            }
+            let currentSec = 0;
+            try {
+              currentSec = playerRef.current?.getCurrentTime?.() ?? 0;
+            } catch {
+              currentSec = 0;
+            }
             if (event.data === YT.PlayerState.ENDED) {
               if (!hasNativePlaylist) {
                 onNextRef.current();
               }
             } else if (event.data === YT.PlayerState.PLAYING) {
-              if (!isPlayingRef.current) onTogglePlayRef.current(true);
+              lastReportedTimeRef.current = currentSec;
+              lastReportedAtRef.current = Date.now();
+              if (!isPlayingRef.current) onTogglePlayRef.current(true, currentSec);
             } else if (event.data === YT.PlayerState.PAUSED) {
-              if (isPlayingRef.current) onTogglePlayRef.current(false);
+              lastReportedTimeRef.current = currentSec;
+              lastReportedAtRef.current = Date.now();
+              if (isPlayingRef.current) onTogglePlayRef.current(false, currentSec);
             }
           },
         },
@@ -319,6 +396,75 @@ export function YouTubePlayer({
     }
   }, [playback.isPlaying, playerReady]);
 
+  // Sync playback quality into player whenever host updates quality
+  useEffect(() => {
+    if (!playerRef.current || !playerReady) return;
+    try {
+      playerRef.current.setPlaybackQuality(playback.quality ?? "default");
+    } catch {
+      // ignore
+    }
+  }, [playback.quality, playerReady, sourceKey]);
+
+  // Non-host drift correction (> 2 seconds off, accounting for elapsed time since updatedAt)
+  useEffect(() => {
+    if (!playerRef.current || !playerReady || !hasAnyMedia) return;
+    if (!isSyncedRoom || isHost) return;
+
+    const correctDrift = () => {
+      if (!playerRef.current) return;
+      try {
+        const elapsed = isPlayingRef.current
+          ? Math.max(0, (Date.now() - updatedAtRef.current) / 1000)
+          : 0;
+        const expected = Math.max(0, currentTimeRef.current + elapsed);
+        const actual = playerRef.current.getCurrentTime?.() ?? 0;
+        if (Math.abs(actual - expected) > 2) {
+          playerRef.current.seekTo(expected, true);
+        }
+      } catch {
+        // ignore transient player read errors
+      }
+    };
+
+    correctDrift();
+    const timer = window.setInterval(correctDrift, 3000);
+    return () => window.clearInterval(timer);
+  }, [
+    isSyncedRoom,
+    isHost,
+    playerReady,
+    hasAnyMedia,
+    playback.currentTime,
+    playback.isPlaying,
+    playback.updatedAt,
+    playback.currentVideoId,
+  ]);
+
+  // Host seek polling (only publishes when host jumps > 2.5s ahead/behind expected progression)
+  useEffect(() => {
+    if (!playerRef.current || !playerReady || !hasAnyMedia) return;
+    if (!isSyncedRoom || !isHost || !playback.isPlaying) return;
+
+    const timer = window.setInterval(() => {
+      if (!playerRef.current) return;
+      try {
+        const actual = playerRef.current.getCurrentTime?.() ?? 0;
+        const elapsed = Math.max(0, (Date.now() - lastReportedAtRef.current) / 1000);
+        const expected = lastReportedTimeRef.current + elapsed;
+        if (Math.abs(actual - expected) > 2.5) {
+          lastReportedTimeRef.current = actual;
+          lastReportedAtRef.current = Date.now();
+          onSeekRef.current?.(actual);
+        }
+      } catch {
+        // ignore
+      }
+    }, 3000);
+
+    return () => window.clearInterval(timer);
+  }, [isSyncedRoom, isHost, playerReady, hasAnyMedia, playback.isPlaying]);
+
   // Sync volume & mute into player
   useEffect(() => {
     if (!playerRef.current || !playerReady) return;
@@ -365,6 +511,17 @@ export function YouTubePlayer({
                 className="absolute inset-0 w-full h-full border-0"
               />
             )}
+            {controlsLocked && (
+              <div
+                aria-label="Playback synced with host"
+                className="absolute inset-0 z-10 cursor-default"
+              >
+                <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-950/75 backdrop-blur-md border border-white/15 text-[10px] font-semibold text-white shadow">
+                  <Lock className="w-2.5 h-2.5 text-amber-300" />
+                  Synced with Host
+                </span>
+              </div>
+            )}
           </>
         ) : (
           <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-gradient-to-br from-indigo-600 via-violet-600 to-pink-500">
@@ -372,16 +529,25 @@ export function YouTubePlayer({
               <TvMinimalPlay className="w-7 h-7" />
             </div>
             <p className="text-sm sm:text-base font-medium text-white max-w-md leading-relaxed">
-              Choose a YouTube video to watch and chat with friends in the whole room
+              {controlsLocked
+                ? "Waiting for the room host to pick a YouTube video"
+                : "Choose a YouTube video to watch and chat with friends in the whole room"}
             </p>
-            <button
-              type="button"
-              onClick={onOpenPicker}
-              className="mt-5 inline-flex items-center gap-2 h-10 px-5 rounded-full bg-amber-300 hover:bg-amber-200 text-amber-950 text-sm font-display font-bold shadow-md transition-all active:scale-[0.98]"
-            >
-              <Plus className="w-4 h-4 stroke-[2.5]" />
-              Add video
-            </button>
+            {controlsLocked ? (
+              <span className="mt-4 inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-white/15 border border-white/25 text-white text-xs font-semibold backdrop-blur-md">
+                <Lock className="w-3.5 h-3.5 text-amber-300" />
+                Synced with Host
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenPicker}
+                className="mt-5 inline-flex items-center gap-2 h-10 px-5 rounded-full bg-amber-300 hover:bg-amber-200 text-amber-950 text-sm font-display font-bold shadow-md transition-all active:scale-[0.98]"
+              >
+                <Plus className="w-4 h-4 stroke-[2.5]" />
+                Add video
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -392,20 +558,30 @@ export function YouTubePlayer({
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
           <button
             type="button"
-            disabled={!canSkip}
+            disabled={!canSkip || controlsLocked}
             onClick={onPrev}
             aria-label="Play previous video"
-            className="w-8 h-8 rounded-full bg-white dark:bg-white/10 hover:bg-slate-100 dark:hover:bg-white/20 border border-slate-200 dark:border-white/15 disabled:opacity-40 text-slate-700 dark:text-white flex items-center justify-center shrink-0 transition-colors"
+            title={controlsLocked ? "Only the host can control playback" : "Previous video"}
+            className="w-8 h-8 rounded-full bg-white dark:bg-white/10 hover:bg-slate-100 dark:hover:bg-white/20 border border-slate-200 dark:border-white/15 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 dark:text-white flex items-center justify-center shrink-0 transition-colors"
           >
             <SkipBack className="w-3.5 h-3.5" />
           </button>
 
           <button
             type="button"
-            disabled={!currentVideo}
-            onClick={() => onTogglePlay(!playback.isPlaying)}
+            disabled={!currentVideo || controlsLocked}
+            onClick={() => {
+              let sec: number | undefined;
+              try {
+                sec = playerRef.current?.getCurrentTime?.();
+              } catch {
+                sec = undefined;
+              }
+              onTogglePlay(!playback.isPlaying, sec);
+            }}
             aria-label={playback.isPlaying ? "Pause video" : "Play video"}
-            className="w-8 h-8 rounded-full bg-gradient-to-r from-blue-600 to-cyan-500 disabled:from-slate-300 disabled:to-slate-300 dark:disabled:from-slate-700 dark:disabled:to-slate-700 text-white disabled:text-slate-500 flex items-center justify-center shrink-0 hover:opacity-95 transition-colors"
+            title={controlsLocked ? "Only the host can control playback" : undefined}
+            className="w-8 h-8 rounded-full bg-gradient-to-r from-blue-600 to-cyan-500 disabled:from-slate-300 disabled:to-slate-300 dark:disabled:from-slate-700 dark:disabled:to-slate-700 disabled:cursor-not-allowed text-white disabled:text-slate-500 flex items-center justify-center shrink-0 hover:opacity-95 transition-colors"
           >
             {playback.isPlaying ? (
               <Pause className="w-4 h-4 fill-current" />
@@ -416,10 +592,11 @@ export function YouTubePlayer({
 
           <button
             type="button"
-            disabled={!canSkip && queue.length === 0}
+            disabled={(!canSkip && queue.length === 0) || controlsLocked}
             onClick={onNext}
             aria-label="Play next video in queue"
-            className="w-8 h-8 rounded-full bg-white dark:bg-white/10 hover:bg-slate-100 dark:hover:bg-white/20 border border-slate-200 dark:border-white/15 disabled:opacity-40 text-slate-700 dark:text-white flex items-center justify-center shrink-0 transition-colors"
+            title={controlsLocked ? "Only the host can control playback" : "Next video"}
+            className="w-8 h-8 rounded-full bg-white dark:bg-white/10 hover:bg-slate-100 dark:hover:bg-white/20 border border-slate-200 dark:border-white/15 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 dark:text-white flex items-center justify-center shrink-0 transition-colors"
           >
             <SkipForward className="w-3.5 h-3.5" />
           </button>
@@ -438,16 +615,32 @@ export function YouTubePlayer({
                     {currentVideo.title}
                   </p>
                 </div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                  {activePlaylistId
-                    ? `Playlist · #${activePlaylistIndex + 1} · `
-                    : ""}
-                  Added by {currentVideo.addedBy}
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate flex items-center gap-1">
+                  {controlsLocked ? (
+                    <>
+                      <Lock className="w-2.5 h-2.5 text-amber-500 shrink-0" />
+                      <span>Synced with Host</span>
+                    </>
+                  ) : (
+                    <span>
+                      {activePlaylistId
+                        ? `Playlist · #${activePlaylistIndex + 1} · `
+                        : ""}
+                      Added by {currentVideo.addedBy}
+                    </span>
+                  )}
                 </p>
               </>
             ) : (
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                No video queued yet
+              <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1 truncate">
+                {controlsLocked ? (
+                  <>
+                    <Lock className="w-2.5 h-2.5 text-amber-500 shrink-0" />
+                    <span>Synced with Host</span>
+                  </>
+                ) : (
+                  "No video queued yet"
+                )}
               </p>
             )}
           </div>
@@ -455,6 +648,27 @@ export function YouTubePlayer({
 
         {/* Right Controls */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {!controlsLocked && (
+            <select
+              aria-label="Playback quality"
+              value={playback.quality ?? "default"}
+              onChange={(e) =>
+                onQualityChange?.(e.target.value as PlaybackQuality)
+              }
+              className="hidden sm:block h-8 px-2 rounded-full bg-white dark:bg-white/10 border border-slate-200 dark:border-white/15 text-[11px] font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-cyan-400 cursor-pointer"
+            >
+              {QUALITY_OPTIONS.map((opt) => (
+                <option
+                  key={opt.value}
+                  value={opt.value}
+                  className="bg-white dark:bg-[#0B132B] text-slate-900 dark:text-white"
+                >
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          )}
+
           <button
             type="button"
             onClick={onOpenVolume}
@@ -470,11 +684,20 @@ export function YouTubePlayer({
 
           <button
             type="button"
+            disabled={controlsLocked}
             onClick={onOpenPicker}
-            title="Search YouTube or paste a link"
-            className="inline-flex items-center gap-1 h-8 px-2.5 rounded-full bg-amber-300 hover:bg-amber-200 text-amber-950 text-xs font-bold transition-colors"
+            title={
+              controlsLocked
+                ? "Only the host can add videos"
+                : "Search YouTube or paste a link"
+            }
+            className="inline-flex items-center gap-1 h-8 px-2.5 rounded-full bg-amber-300 hover:bg-amber-200 disabled:opacity-45 disabled:cursor-not-allowed text-amber-950 text-xs font-bold transition-colors"
           >
-            <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+            {controlsLocked ? (
+              <Lock className="w-3 h-3" />
+            ) : (
+              <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+            )}
             <span className="hidden sm:inline">Add</span>
           </button>
 

@@ -33,6 +33,14 @@ export interface Seat {
   isPartnerSeat?: boolean;
 }
 
+export type PlaybackQuality =
+  | "default"
+  | "hd1080"
+  | "hd720"
+  | "large"
+  | "medium"
+  | "small";
+
 export interface VideoItem {
   id: string; // YouTube 11-char video ID
   queueItemId: string;
@@ -44,6 +52,7 @@ export interface VideoItem {
   addedBy: string;
   addedById: string;
   addedAt: number;
+  position?: number;
 }
 
 export interface PlaybackState {
@@ -53,6 +62,7 @@ export interface PlaybackState {
   playlistIndex?: number;
   isPlaying: boolean;
   currentTime: number;
+  quality?: PlaybackQuality;
   updatedAt: number;
   updatedBy: string;
 }
