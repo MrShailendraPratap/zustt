@@ -29,6 +29,7 @@ export interface Seat {
   status: SeatStatus;
   user: UserProfile | null;
   isMuted: boolean;
+  hostMuted?: boolean;
   isSpeaking: boolean;
   isPartnerSeat?: boolean;
 }

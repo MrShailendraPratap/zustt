@@ -136,13 +136,28 @@ export function VoiceStage({
                     )}
                     {/* Mic status dot */}
                     <span
-                      className={`absolute -bottom-0.5 -right-0.5 w-4.5 h-4.5 rounded-full border-2 border-white dark:border-[#0E1730] flex items-center justify-center ${
-                        seat.isMuted
+                      title={
+                        seat.hostMuted
+                          ? "Muted by host"
+                          : seat.isMuted
+                          ? "Mic muted"
+                          : seat.isSpeaking
+                          ? "Speaking"
+                          : "Mic active"
+                      }
+                      className={`absolute -bottom-0.5 -right-0.5 w-4.5 h-4.5 rounded-full border-2 border-white dark:border-[#0E1730] flex items-center justify-center transition-transform ${
+                        seat.hostMuted
+                          ? "bg-rose-600 text-white"
+                          : seat.isMuted
                           ? "bg-rose-500 text-white"
+                          : seat.isSpeaking
+                          ? "bg-cyan-500 text-white mic-speaking-wave shadow-[0_0_8px_rgba(34,211,238,0.85)]"
                           : "bg-sky-500 text-white"
                       }`}
                     >
-                      {seat.isMuted ? (
+                      {seat.hostMuted ? (
+                        <Lock className="w-2.5 h-2.5" />
+                      ) : seat.isMuted ? (
                         <MicOff className="w-2.5 h-2.5" />
                       ) : (
                         <Mic className="w-2.5 h-2.5" />
@@ -272,12 +287,34 @@ export function VoiceStage({
                     }}
                     className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-[#0d0e12]/70 hover:bg-[#1e212b] text-sm text-white transition-colors"
                   >
-                    {selectedSeat.isMuted ? (
-                      <Mic className="w-4 h-4 text-[#00c8ff]" />
+                    {selectedSeat.user.id === currentUserId ? (
+                      selectedSeat.hostMuted ? (
+                        <>
+                          <Lock className="w-4 h-4 text-rose-400" />
+                          <span>Host has muted your mic</span>
+                        </>
+                      ) : selectedSeat.isMuted ? (
+                        <>
+                          <Mic className="w-4 h-4 text-[#00c8ff]" />
+                          <span>Unmute Mic</span>
+                        </>
+                      ) : (
+                        <>
+                          <MicOff className="w-4 h-4 text-[#e5b869]" />
+                          <span>Mute Mic</span>
+                        </>
+                      )
+                    ) : selectedSeat.hostMuted ? (
+                      <>
+                        <Mic className="w-4 h-4 text-[#00c8ff]" />
+                        <span>Allow Mic</span>
+                      </>
                     ) : (
-                      <MicOff className="w-4 h-4 text-[#e5b869]" />
+                      <>
+                        <MicOff className="w-4 h-4 text-rose-400" />
+                        <span>Mute Mic</span>
+                      </>
                     )}
-                    {selectedSeat.isMuted ? "Unmute Mic" : "Mute Mic"}
                   </button>
                 )}
 

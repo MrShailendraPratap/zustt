@@ -36,6 +36,7 @@ import {
   reorderRoomQueueItems,
   replaceRoomQueueItems,
   sendRoomChatMessage,
+  setRoomSeatHostMuted,
   setRoomSeatLocked,
   subscribeToRoomMembers,
   subscribeToRoomMessages,
@@ -126,6 +127,8 @@ export function RoomView() {
   const [draftText, setDraftText] = useState("");
   const [copiedId, setCopiedId] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [localSpeaking, setLocalSpeaking] = useState(false);
+  const [speakingPeers, setSpeakingPeers] = useState<Record<string, boolean>>({});
   const [cloudSyncState, setCloudSyncState] = useState<{
     key: string;
     hostId: string;
@@ -137,13 +140,22 @@ export function RoomView() {
   const latestQueueRef = useRef<VideoItem[]>([]);
   const latestPlaybackRef = useRef<PlaybackState | null>(null);
   const mySeatIndexRef = useRef<number | null>(null);
+  const myHostMutedRef = useRef<boolean>(false);
   const lastRemoteMicMutedRef = useRef<boolean | null>(null);
+  const lastRemoteHostMutedRef = useRef<boolean | null>(null);
   const isHostRef = useRef<boolean>(false);
   const voiceMeshRef = useRef<RoomVoiceMesh | null>(null);
-  const seatedStateRef = useRef<{ peerUids: string[]; amISeated: boolean }>({
+  const seatedStateRef = useRef<{
+    peerUids: string[];
+    mutedPeerUids: string[];
+    amISeated: boolean;
+  }>({
     peerUids: [],
+    mutedPeerUids: [],
     amISeated: false,
   });
+  const memberMutedUidsRef = useRef<string[]>([]);
+  const seatMutedUidsRef = useRef<string[]>([]);
   const explicitlyLeavingRef = useRef<boolean>(false);
   const joinAttemptIdRef = useRef<number>(0);
   const cleanupTimerRef = useRef<number | null>(null);
@@ -308,7 +320,9 @@ export function RoomView() {
       explicitlyLeavingRef.current = true;
       voiceMeshRef.current?.destroy();
       voiceMeshRef.current = null;
-      seatedStateRef.current = { peerUids: [], amISeated: false };
+      memberMutedUidsRef.current = [];
+      seatMutedUidsRef.current = [];
+      seatedStateRef.current = { peerUids: [], mutedPeerUids: [], amISeated: false };
       mySeatIndexRef.current = null;
       showToast("Host has ended the room", "warning");
       router.replace("/");
@@ -436,6 +450,35 @@ export function RoomView() {
         setCloudSyncState((prev) =>
           prev.key === syncKey ? { ...prev, members } : prev
         );
+        memberMutedUidsRef.current = members
+          .filter((m) => m.hostMuted)
+          .map((m) => m.uid);
+        const combinedMuted = Array.from(
+          new Set([...memberMutedUidsRef.current, ...seatMutedUidsRef.current])
+        );
+        seatedStateRef.current = {
+          ...seatedStateRef.current,
+          mutedPeerUids: combinedMuted,
+        };
+        voiceMeshRef.current?.setMutedPeerUids(combinedMuted);
+
+        const myMemberDoc = members.find((m) => m.uid === authUser.uid);
+        if (myMemberDoc) {
+          const memberHostMuted = Boolean(myMemberDoc.hostMuted);
+          const prevHostMuted = lastRemoteHostMutedRef.current;
+          myHostMutedRef.current = memberHostMuted;
+          lastRemoteHostMutedRef.current = memberHostMuted;
+          if (memberHostMuted) {
+            void voiceMeshRef.current?.setMicMuted(true);
+            updateAudio({ micMuted: true });
+            setLocalSpeaking(false);
+            if (prevHostMuted === false) {
+              showToast("Host has muted your mic", "warning");
+            }
+          } else if (prevHostMuted === true) {
+            showToast("Host unlocked your microphone", "info");
+          }
+        }
       });
 
       unsubPlayback = subscribeToRoomPlayback(
@@ -473,7 +516,9 @@ export function RoomView() {
             explicitlyLeavingRef.current = true;
             voiceMeshRef.current?.destroy();
             voiceMeshRef.current = null;
-            seatedStateRef.current = { peerUids: [], amISeated: false };
+            memberMutedUidsRef.current = [];
+            seatMutedUidsRef.current = [];
+            seatedStateRef.current = { peerUids: [], mutedPeerUids: [], amISeated: false };
             mySeatIndexRef.current = null;
             showToast("You were removed from the room", "warning");
             router.replace("/");
@@ -500,14 +545,43 @@ export function RoomView() {
         const peerUids = remoteSeats
           .filter((s) => s.status === "occupied" && s.user?.id)
           .map((s) => s.user!.id);
-        seatedStateRef.current = { peerUids, amISeated: Boolean(mine) };
+        seatMutedUidsRef.current = remoteSeats
+          .filter((s) => s.status === "occupied" && s.user?.id && (s.hostMuted || s.isMuted))
+          .map((s) => s.user!.id);
+        const combinedMuted = Array.from(
+          new Set([...memberMutedUidsRef.current, ...seatMutedUidsRef.current])
+        );
+        seatedStateRef.current = {
+          peerUids,
+          mutedPeerUids: combinedMuted,
+          amISeated: Boolean(mine),
+        };
+        voiceMeshRef.current?.setMutedPeerUids(combinedMuted);
         voiceMeshRef.current?.syncSeatedPeers(peerUids, Boolean(mine));
+
+        const remoteHostMuted = mine ? Boolean(mine.hostMuted) : myHostMutedRef.current;
+        if (mine) {
+          const prevHostMuted = lastRemoteHostMutedRef.current;
+          myHostMutedRef.current = remoteHostMuted;
+          lastRemoteHostMutedRef.current = remoteHostMuted;
+          if (remoteHostMuted) {
+            void voiceMeshRef.current?.setMicMuted(true);
+            updateAudio({ micMuted: true });
+            setLocalSpeaking(false);
+            if (prevHostMuted === false) {
+              showToast("Host has muted your mic", "warning");
+            }
+          }
+        }
+
         const remoteMuted = mine ? Boolean(mine.isMuted) : null;
         const prevRemoteMuted = lastRemoteMicMutedRef.current;
         lastRemoteMicMutedRef.current = remoteMuted;
-        if (remoteMuted === true && prevRemoteMuted !== true) {
+
+        if (!remoteHostMuted && remoteMuted === true && prevRemoteMuted !== true) {
           void voiceMeshRef.current?.setMicMuted(true);
           updateAudio({ micMuted: true });
+          setLocalSpeaking(false);
         }
       });
     })();
@@ -530,7 +604,9 @@ export function RoomView() {
           cleanupTimerRef.current = null;
           if (explicitlyLeavingRef.current) return;
           mySeatIndexRef.current = null;
+          myHostMutedRef.current = false;
           lastRemoteMicMutedRef.current = null;
+          lastRemoteHostMutedRef.current = null;
           void leaveRoomMember(roomId, uidSnapshot, hostSnapshot, seatIdx);
         }, 150);
       }
@@ -547,20 +623,29 @@ export function RoomView() {
       roomId,
       myUid: activeUid,
       onSpeakingChange: (speaking) => {
-        if (mySeatIndexRef.current !== null) {
+        setLocalSpeaking(speaking);
+        if (mySeatIndexRef.current !== null && !myHostMutedRef.current) {
           void updateRoomSeatSpeaking(roomId, mySeatIndexRef.current, speaking);
         }
+      },
+      onRemoteSpeakingChange: (peerUid, speaking) => {
+        setSpeakingPeers((prev) => {
+          if (Boolean(prev[peerUid]) === speaking) return prev;
+          return { ...prev, [peerUid]: speaking };
+        });
       },
       onError: (msg) => {
         showToast(msg, "warning");
       },
     });
     mesh.setSpeaker(state.audio.voiceMuted, state.audio.voiceVolume);
+    mesh.setMutedPeerUids(seatedStateRef.current.mutedPeerUids);
     mesh.start();
     voiceMeshRef.current = mesh;
 
     // Immediately re-sync peers if seats snapshot arrived before mesh mounted
     if (seatedStateRef.current.amISeated || seatedStateRef.current.peerUids.length > 0) {
+      mesh.setMutedPeerUids(seatedStateRef.current.mutedPeerUids);
       mesh.syncSeatedPeers(
         seatedStateRef.current.peerUids,
         seatedStateRef.current.amISeated
@@ -569,6 +654,8 @@ export function RoomView() {
 
     return () => {
       mesh.destroy();
+      setLocalSpeaking(false);
+      setSpeakingPeers({});
       if (voiceMeshRef.current === mesh) {
         voiceMeshRef.current = null;
       }
@@ -655,7 +742,9 @@ export function RoomView() {
     explicitlyLeavingRef.current = true;
     const seatIdx = mySeatIndexRef.current;
     mySeatIndexRef.current = null;
-    seatedStateRef.current = { peerUids: [], amISeated: false };
+    memberMutedUidsRef.current = [];
+            seatMutedUidsRef.current = [];
+            seatedStateRef.current = { peerUids: [], mutedPeerUids: [], amISeated: false };
     voiceMeshRef.current?.destroy();
     voiceMeshRef.current = null;
     if (activeUser) {
@@ -668,7 +757,7 @@ export function RoomView() {
     if (endingRoom) return;
     setEndingRoom(true);
     explicitlyLeavingRef.current = true;
-    seatedStateRef.current = { peerUids: [], amISeated: false };
+    seatedStateRef.current = { peerUids: [], mutedPeerUids: [], amISeated: false };
     mySeatIndexRef.current = null;
     voiceMeshRef.current?.destroy();
     voiceMeshRef.current = null;
@@ -740,17 +829,8 @@ export function RoomView() {
   };
 
   const handleQualityChange = (quality: PlaybackQuality) => {
-    if (!guardHostAction()) return;
-    const nextPlayback: PlaybackState = {
-      ...room.playback,
-      quality,
-      updatedBy: actorName,
-      updatedAt: Date.now(),
-    };
-    updatePlayback(room.id, { quality, updatedBy: actorName });
-    syncPlaybackToCloud(nextPlayback);
     showToast(
-      `Playback quality set to ${quality === "default" ? "Auto" : quality.replace("hd", "")}`,
+      `Quality set to ${quality === "default" ? "Auto" : quality.replace("hd", "")} (your device)`,
       "info"
     );
   };
@@ -954,6 +1034,10 @@ export function RoomView() {
   };
 
   const handleToggleMic = async () => {
+    if (myHostMutedRef.current) {
+      showToast("Host has muted your mic", "warning");
+      return;
+    }
     const nextMuted = !state.audio.micMuted;
     if (voiceMeshRef.current) {
       const ok = await voiceMeshRef.current.setMicMuted(nextMuted);
@@ -976,18 +1060,25 @@ export function RoomView() {
     voiceMeshRef.current?.resumeRemoteAudio();
     const actor = presenceActorRef.current ?? roomActor;
     if (activeUser && actor) {
+      const preserveHostMuted = Boolean(myHostMutedRef.current);
       void claimRoomSeat(
         room.id,
         seatIndex,
         actor,
         isHost,
-        false,
+        preserveHostMuted,
         mySeatIndexRef.current,
-        (msg) => showToast(msg, "warning")
+        (msg) => showToast(msg, "warning"),
+        preserveHostMuted
       ).then(async (ok) => {
         if (!ok) return;
         mySeatIndexRef.current = seatIndex;
         showToast(`Joined Voice Seat #${seatIndex + 1}`, "success");
+        if (preserveHostMuted) {
+          updateAudio({ micMuted: true });
+          void voiceMeshRef.current?.setMicMuted(true);
+          return;
+        }
         // Request microphone immediately when joining a seat
         if (voiceMeshRef.current) {
           const micOk = await voiceMeshRef.current.setMicMuted(false);
@@ -1011,6 +1102,7 @@ export function RoomView() {
         mySeatIndexRef.current = null;
         void voiceMeshRef.current?.setMicMuted(true);
         updateAudio({ micMuted: true });
+        setLocalSpeaking(false);
         showToast("Left voice seat", "info");
       }
       return;
@@ -1031,16 +1123,22 @@ export function RoomView() {
   const handleToggleMuteSeat = (seatIndex: number) => {
     if (activeUser) {
       const seat = room.seats[seatIndex];
-      if (!seat || seat.status !== "occupied") return;
-      const isSelf = seat.user?.id === activeUser.uid;
+      if (!seat || seat.status !== "occupied" || !seat.user) return;
+      const isSelf = seat.user.id === activeUser.uid;
       if (!isSelf) {
         if (!isHost) return;
-        if (seat.isMuted) {
-          showToast("Only the seated user can unmute their own microphone.", "info");
-          return;
-        }
-        void updateRoomSeatMic(room.id, seatIndex, true);
-        showToast(`Muted ${seat.user?.name ?? "member"}`, "info");
+        const nextHostMuted = !seat.hostMuted;
+        void setRoomSeatHostMuted(room.id, seatIndex, seat.user.id, nextHostMuted);
+        showToast(
+          nextHostMuted
+            ? `Muted ${seat.user.name}'s mic`
+            : `Allowed ${seat.user.name} to use mic`,
+          "info"
+        );
+        return;
+      }
+      if (seat.hostMuted || myHostMutedRef.current) {
+        showToast("Host has muted your mic", "warning");
         return;
       }
       const nextMuted = !seat.isMuted;
@@ -1076,6 +1174,22 @@ export function RoomView() {
     }
     sendMessage(room.id, text, imageUrl);
   };
+
+  const mySeat = room.seats.find((s) => s.user?.id === effectiveUserId) ?? null;
+  const myMember = liveMembers.find((m) => m.uid === effectiveUserId) ?? null;
+  const myHostMuted = Boolean(mySeat?.hostMuted || myMember?.hostMuted);
+  const mergedSeats = room.seats.map((seat) => {
+    if (seat.status !== "occupied" || !seat.user) return seat;
+    if (seat.isMuted || seat.hostMuted) {
+      return { ...seat, isSpeaking: false };
+    }
+    const uid = seat.user.id;
+    const instantSpeaking =
+      uid === effectiveUserId ? localSpeaking : Boolean(speakingPeers[uid]);
+    return instantSpeaking || seat.isSpeaking
+      ? { ...seat, isSpeaking: true }
+      : seat;
+  });
 
   return (
     <div className={`min-h-screen md:h-screen md:overflow-hidden flex flex-col text-slate-900 dark:text-slate-100 transition-colors duration-300 ${themeClass}`}>
@@ -1283,7 +1397,7 @@ export function RoomView() {
             />
 
             <VoiceStage
-              seats={room.seats}
+              seats={mergedSeats}
               currentUserId={effectiveUserId}
               hostId={effectiveHostId}
               partnerSeatEnabled={room.settings.partnerSeatEnabled}
@@ -1302,7 +1416,7 @@ export function RoomView() {
         </div>
 
         {/* Right: Side Chat Panel (Desktop >= 768px) / Stacked (Mobile) */}
-        <div className="w-full md:w-[300px] lg:w-[360px] xl:w-[400px] shrink-0 px-3 sm:px-5 md:px-0 pb-4 md:pb-0 md:h-full">
+        <div className="w-full md:w-[300px] lg:w-[360px] xl:w-[400px] shrink-0 px-3 sm:px-5 md:px-0 pb-4 md:pb-0 md:h-full md:min-h-0">
           <ChatPanel
             messages={room.messages}
             announcement={room.settings.announcement}
@@ -1312,7 +1426,8 @@ export function RoomView() {
             banPhotoChatting={room.settings.banPhotoChatting}
             isHost={isHost}
             voiceMuted={state.audio.voiceMuted}
-            micMuted={state.audio.micMuted}
+            micMuted={state.audio.micMuted || myHostMuted}
+            micLockedByHost={myHostMuted}
             draftText={draftText}
             onDraftChange={setDraftText}
             onToggleSpeaker={handleToggleSpeaker}

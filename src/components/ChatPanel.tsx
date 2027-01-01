@@ -26,6 +26,7 @@ interface ChatPanelProps {
   isHost: boolean;
   voiceMuted: boolean;
   micMuted: boolean;
+  micLockedByHost?: boolean;
   draftText: string;
   onDraftChange: (value: string) => void;
   onToggleSpeaker: () => void;
@@ -68,6 +69,7 @@ export function ChatPanel({
   isHost,
   voiceMuted,
   micMuted,
+  micLockedByHost = false,
   draftText,
   onDraftChange,
   onToggleSpeaker,
@@ -75,14 +77,23 @@ export function ChatPanel({
   onSendMessage,
   onShowToast,
 }: ChatPanelProps) {
+  const feedRef = useRef<HTMLDivElement | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const isNearBottomRef = useRef(true);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
 
   const textDisabled = banTextChatting && !isHost;
   const photoDisabled = banPhotoChatting && !isHost;
 
+  const handleFeedScroll = () => {
+    const el = feedRef.current;
+    if (!el) return;
+    isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  };
+
   useEffect(() => {
+    if (!isNearBottomRef.current) return;
     scrollEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length]);
 
@@ -94,6 +105,7 @@ export function ChatPanel({
     }
     const clean = draftText.trim();
     if (!clean) return;
+    isNearBottomRef.current = true;
     onSendMessage(clean);
     onDraftChange("");
   };
@@ -114,6 +126,7 @@ export function ChatPanel({
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === "string") {
+        isNearBottomRef.current = true;
         onSendMessage("", reader.result);
       }
     };
@@ -123,7 +136,7 @@ export function ChatPanel({
   return (
     <aside
       aria-label="Live room chat"
-      className="flex flex-col h-full min-h-[380px] lg:min-h-0 rounded-3xl lg:rounded-none bg-white/90 dark:bg-[#0E1730]/92 backdrop-blur-xl border border-slate-200 dark:border-white/10 lg:border-y-0 lg:border-r-0 lg:border-l overflow-hidden shadow-sm lg:shadow-none"
+      className="flex flex-col h-[400px] md:h-full min-h-0 rounded-3xl lg:rounded-none bg-white/90 dark:bg-[#0E1730]/92 backdrop-blur-xl border border-slate-200 dark:border-white/10 lg:border-y-0 lg:border-r-0 lg:border-l overflow-hidden shadow-sm lg:shadow-none"
     >
       {/* Panel Header */}
       <div className="px-4 h-12 border-b border-slate-200 dark:border-white/10 flex items-center justify-between shrink-0">
@@ -139,7 +152,11 @@ export function ChatPanel({
       </div>
 
       {/* Scrollable Feed */}
-      <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3">
+      <div
+        ref={feedRef}
+        onScroll={handleFeedScroll}
+        className="flex-1 min-h-0 max-h-[320px] md:max-h-none overflow-y-auto px-3.5 py-3 space-y-3"
+      >
         {/* Dismissible System Welcome Banner */}
         {!bannerDismissed && (
           <div className="relative rounded-2xl bg-sky-50 dark:bg-cyan-500/10 border border-sky-200 dark:border-cyan-400/25 p-3 pr-8 text-xs leading-relaxed">
@@ -269,15 +286,36 @@ export function ChatPanel({
         <button
           type="button"
           onClick={onToggleMic}
-          aria-label={micMuted ? "Unmute microphone" : "Mute microphone"}
-          title={micMuted ? "Unmute mic" : "Mute mic"}
-          className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 border transition-colors ${
-            micMuted
+          aria-label={
+            micLockedByHost
+              ? "Microphone muted by host"
+              : micMuted
+              ? "Unmute microphone"
+              : "Mute microphone"
+          }
+          title={
+            micLockedByHost
+              ? "Host has muted your mic"
+              : micMuted
+              ? "Unmute mic"
+              : "Mute mic"
+          }
+          className={`relative w-9 h-9 rounded-full flex items-center justify-center shrink-0 border transition-colors ${
+            micLockedByHost || micMuted
               ? "bg-rose-100 border-rose-200 text-rose-500 dark:bg-rose-500/20 dark:border-rose-400/35 dark:text-rose-400"
               : "bg-sky-100 border-sky-200 text-sky-600 dark:bg-cyan-500/20 dark:border-cyan-400/40 dark:text-cyan-300"
           }`}
         >
-          {micMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+          {micLockedByHost || micMuted ? (
+            <MicOff className="w-4 h-4" />
+          ) : (
+            <Mic className="w-4 h-4" />
+          )}
+          {micLockedByHost && (
+            <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-600 text-white border border-white dark:border-[#0B132B] flex items-center justify-center">
+              <Lock className="w-2.5 h-2.5" />
+            </span>
+          )}
         </button>
 
         <input

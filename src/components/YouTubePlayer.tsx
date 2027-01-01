@@ -29,6 +29,7 @@ interface YTPlayerInstance {
   previousVideo: () => void;
   seekTo: (seconds: number, allowSeekAhead?: boolean) => void;
   getCurrentTime: () => number;
+  getDuration?: () => number;
   setPlaybackQuality: (suggestedQuality: PlaybackQuality) => void;
   setVolume: (vol: number) => void;
   mute: () => void;
@@ -146,6 +147,11 @@ export function YouTubePlayer({
   const lastReportedAtRef = useRef<number>(0);
   const [playerReady, setPlayerReady] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [localQuality, setLocalQuality] = useState<PlaybackQuality>("default");
+  const [endedSourceKey, setEndedSourceKey] = useState<string | null>(null);
+  const [displayTime, setDisplayTime] = useState(0);
+  const [durationSec, setDurationSec] = useState(0);
+  const [isScrubbing, setIsScrubbing] = useState(false);
 
   const controlsLocked = isSyncedRoom && !isHost;
 
@@ -159,7 +165,9 @@ export function YouTubePlayer({
   const isPlayingRef = useRef(playback.isPlaying);
   const currentTimeRef = useRef(playback.currentTime);
   const updatedAtRef = useRef(playback.updatedAt);
-  const currentQualityRef = useRef<PlaybackQuality>(playback.quality ?? "default");
+  const localQualityRef = useRef<PlaybackQuality>("default");
+  const canAdvanceRef = useRef(false);
+  const sourceKeyRef = useRef("");
 
   const activePlaylistId = playback.playlistId || null;
   const activePlaylistIndex = playback.playlistIndex ?? 0;
@@ -172,6 +180,8 @@ export function YouTubePlayer({
     ? `vid:${playback.currentVideoId}`
     : "";
 
+  const videoEnded = Boolean(sourceKey && endedSourceKey === sourceKey);
+
   useEffect(() => {
     onNextRef.current = onNext;
     onTogglePlayRef.current = onTogglePlay;
@@ -183,7 +193,9 @@ export function YouTubePlayer({
     isPlayingRef.current = playback.isPlaying;
     currentTimeRef.current = playback.currentTime;
     updatedAtRef.current = playback.updatedAt;
-    currentQualityRef.current = playback.quality ?? "default";
+    localQualityRef.current = localQuality;
+    canAdvanceRef.current = queue.length > 1 || hasNativePlaylist;
+    sourceKeyRef.current = sourceKey;
     lastReportedTimeRef.current = playback.currentTime;
     lastReportedAtRef.current = playback.updatedAt;
   }, [
@@ -197,7 +209,10 @@ export function YouTubePlayer({
     playback.isPlaying,
     playback.currentTime,
     playback.updatedAt,
-    playback.quality,
+    localQuality,
+    queue.length,
+    hasNativePlaylist,
+    sourceKey,
   ]);
 
   const currentVideo =
@@ -285,9 +300,12 @@ export function YouTubePlayer({
 
       const playerVars: Record<string, string | number> = {
         autoplay: isPlayingRef.current ? 1 : 0,
-        controls: 1,
+        controls: 0,
         rel: 0,
         modestbranding: 1,
+        disablekb: 1,
+        fs: 0,
+        iv_load_policy: 3,
         playsinline: 1,
       };
       if (hasNativePlaylist && activePlaylistId) {
@@ -311,7 +329,9 @@ export function YouTubePlayer({
               } else {
                 event.target.unMute();
               }
-              event.target.setPlaybackQuality(currentQualityRef.current);
+              event.target.setPlaybackQuality(localQualityRef.current);
+              const dur = event.target.getDuration?.() ?? 0;
+              if (Number.isFinite(dur) && dur > 0) setDurationSec(dur);
               if (isSyncedRef.current && !isHostRef.current) {
                 const elapsed = isPlayingRef.current
                   ? Math.max(0, (Date.now() - updatedAtRef.current) / 1000)
@@ -331,6 +351,33 @@ export function YouTubePlayer({
             }
           },
           onStateChange: (event) => {
+            if (event.data === YT.PlayerState.ENDED) {
+              if (isSyncedRef.current && !isHostRef.current) {
+                if (!hasNativePlaylist) {
+                  setEndedSourceKey(sourceKeyRef.current || null);
+                }
+                return;
+              }
+              let endSec = 0;
+              try {
+                endSec = playerRef.current?.getCurrentTime?.() ?? 0;
+              } catch {
+                endSec = 0;
+              }
+              if (!hasNativePlaylist && canAdvanceRef.current) {
+                setEndedSourceKey(null);
+                onNextRef.current();
+              } else {
+                setEndedSourceKey(sourceKeyRef.current || null);
+                if (isPlayingRef.current) {
+                  onTogglePlayRef.current(false, endSec);
+                }
+              }
+              return;
+            }
+            if (event.data === YT.PlayerState.PLAYING) {
+              setEndedSourceKey(null);
+            }
             if (isSyncedRef.current && !isHostRef.current) {
               // Non-hosts stay strictly synced with the host's Firestore state
               return;
@@ -341,11 +388,7 @@ export function YouTubePlayer({
             } catch {
               currentSec = 0;
             }
-            if (event.data === YT.PlayerState.ENDED) {
-              if (!hasNativePlaylist) {
-                onNextRef.current();
-              }
-            } else if (event.data === YT.PlayerState.PLAYING) {
+            if (event.data === YT.PlayerState.PLAYING) {
               lastReportedTimeRef.current = currentSec;
               lastReportedAtRef.current = Date.now();
               if (!isPlayingRef.current) onTogglePlayRef.current(true, currentSec);
@@ -400,15 +443,34 @@ export function YouTubePlayer({
     }
   }, [playback.isPlaying, playerReady]);
 
-  // Sync playback quality into player whenever host updates quality
+  // Apply local quality selection independently for this member only
   useEffect(() => {
     if (!playerRef.current || !playerReady) return;
     try {
-      playerRef.current.setPlaybackQuality(playback.quality ?? "default");
+      playerRef.current.setPlaybackQuality(localQuality);
     } catch {
       // ignore
     }
-  }, [playback.quality, playerReady, sourceKey]);
+  }, [localQuality, playerReady, sourceKey]);
+
+  // Poll current playback time and duration for the custom Zustt progress/seek bar
+  useEffect(() => {
+    if (!playerRef.current || !playerReady || !hasAnyMedia) return;
+    const syncProgress = () => {
+      if (!playerRef.current || isScrubbing) return;
+      try {
+        const t = playerRef.current.getCurrentTime?.() ?? 0;
+        const d = playerRef.current.getDuration?.() ?? 0;
+        if (Number.isFinite(t) && t >= 0) setDisplayTime(t);
+        if (Number.isFinite(d) && d > 0) setDurationSec(d);
+      } catch {
+        // ignore transient read errors
+      }
+    };
+    syncProgress();
+    const timer = window.setInterval(syncProgress, 1000);
+    return () => window.clearInterval(timer);
+  }, [playerReady, hasAnyMedia, isScrubbing, sourceKey]);
 
   // Non-host drift correction (> 2 seconds off, accounting for elapsed time since updatedAt)
   useEffect(() => {
@@ -571,46 +633,104 @@ export function YouTubePlayer({
   const fallbackEmbedSrc = hasNativePlaylist && activePlaylistId
     ? `https://www.youtube.com/embed/videoseries?list=${encodeURIComponent(
         activePlaylistId
-      )}&index=${activePlaylistIndex}&rel=0&modestbranding=1&playsinline=1`
+      )}&index=${activePlaylistIndex}&controls=0&rel=0&modestbranding=1&disablekb=1&fs=0&iv_load_policy=3&playsinline=1`
     : playback.currentVideoId
     ? `https://www.youtube.com/embed/${encodeURIComponent(
         playback.currentVideoId
-      )}?rel=0&modestbranding=1&playsinline=1`
+      )}?controls=0&rel=0&modestbranding=1&disablekb=1&fs=0&iv_load_policy=3&playsinline=1`
     : "";
 
   const canSkip = queue.length > 1 || Boolean(activePlaylistId);
+  const safeDuration = Number.isFinite(durationSec) && durationSec > 0 ? durationSec : 0;
+  const clampedDisplayTime = safeDuration > 0 ? Math.min(displayTime, safeDuration) : displayTime;
+
+  const formatTimeLabel = (seconds: number) => {
+    const s = Math.max(0, Math.floor(seconds));
+    const hrs = Math.floor(s / 3600);
+    const mins = Math.floor((s % 3600) / 60);
+    const secs = s % 60;
+    if (hrs > 0) {
+      return `${hrs}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+    }
+    return `${mins}:${String(secs).padStart(2, "0")}`;
+  };
 
   return (
     <div className="rounded-3xl bg-white dark:bg-[#0E1730] border border-slate-200 dark:border-white/10 overflow-hidden shadow-[0_8px_20px_-4px_rgba(15,23,42,0.14)]">
       {/* Player Stage */}
       <div
         ref={playerContainerRef}
-        className="youtube-player-stage relative aspect-video w-full bg-slate-900"
+        className="youtube-player-stage relative aspect-video w-full bg-slate-900 select-none"
       >
         {hasAnyMedia ? (
           <>
             <div
               ref={hostRef}
-              className="w-full h-full [&_iframe]:w-full [&_iframe]:h-full [&_iframe]:border-0"
+              className="w-full h-full pointer-events-none [&_iframe]:w-full [&_iframe]:h-full [&_iframe]:border-0 [&_iframe]:pointer-events-none"
             />
             {!playerReady && fallbackEmbedSrc && (
               <iframe
                 src={fallbackEmbedSrc}
                 title={currentVideo?.title ?? "YouTube video"}
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                allowFullScreen
-                className="absolute inset-0 w-full h-full border-0"
+                className="absolute inset-0 w-full h-full border-0 pointer-events-none"
               />
             )}
-            {controlsLocked && (
-              <div
-                aria-label="Playback synced with host"
-                className="absolute inset-0 z-10 cursor-default"
-              >
+            {/* Permanent click-blocking shield for ALL members (including Host) to prevent YouTube redirects/overlays */}
+            <div
+              aria-label={controlsLocked ? "Playback synced with host" : "Protected video player"}
+              onContextMenu={(e) => e.preventDefault()}
+              className="absolute inset-0 z-10 pointer-events-auto bg-transparent cursor-default"
+            >
+              {controlsLocked && (
                 <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-950/75 backdrop-blur-md border border-white/15 text-[10px] font-semibold text-white shadow">
                   <Lock className="w-2.5 h-2.5 text-amber-300" />
                   Synced with Host
                 </span>
+              )}
+            </div>
+            {/* Solid black Zustt overlay shown when video ends so YouTube's "More videos" grid is never visible */}
+            {videoEnded && (
+              <div className="absolute inset-0 z-[15] bg-black flex flex-col items-center justify-center p-6 text-center">
+                <div className="w-12 h-12 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center text-white mb-3">
+                  <TvMinimalPlay className="w-6 h-6 text-cyan-300" />
+                </div>
+                <p className="text-sm sm:text-base font-display font-bold text-white">
+                  Video Ended — Select next video
+                </p>
+                {controlsLocked ? (
+                  <p className="mt-1.5 text-xs text-slate-400">
+                    Waiting for the host to start the next video
+                  </p>
+                ) : (
+                  <div className="mt-4 flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEndedSourceKey(null);
+                        try {
+                          playerRef.current?.seekTo(0, true);
+                          playerRef.current?.playVideo();
+                        } catch {
+                          // ignore
+                        }
+                        onTogglePlay(true, 0);
+                      }}
+                      className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-bold transition-colors"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      Replay
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenPicker()}
+                      className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-amber-300 hover:bg-amber-200 text-amber-950 text-xs font-display font-bold transition-colors"
+                    >
+                      <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                      Next video
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </>
@@ -642,7 +762,7 @@ export function YouTubePlayer({
           </div>
         )}
 
-        {/* Fullscreen & Landscape Rotate Button — accessible to ALL members above non-host shield */}
+        {/* Fullscreen & Landscape Rotate Button — accessible to ALL members above click shield */}
         <button
           type="button"
           onClick={() => void handleToggleFullscreen()}
@@ -663,6 +783,75 @@ export function YouTubePlayer({
           )}
         </button>
       </div>
+
+      {/* Custom Zustt Seek / Progress Bar (Host-interactive, non-host read-only) */}
+      {hasAnyMedia && safeDuration > 0 && !currentVideo?.isLive && (
+        <div className="px-3 sm:px-4 pt-2 pb-0.5 bg-slate-50 dark:bg-[#0B132B] flex items-center gap-2">
+          <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 tabular-nums w-9 text-right shrink-0">
+            {formatTimeLabel(clampedDisplayTime)}
+          </span>
+          <input
+            type="range"
+            min={0}
+            max={Math.floor(safeDuration)}
+            step={1}
+            value={Math.floor(clampedDisplayTime)}
+            disabled={controlsLocked}
+            aria-label={controlsLocked ? "Video progress (synced with host)" : "Seek video"}
+            onMouseDown={() => !controlsLocked && setIsScrubbing(true)}
+            onTouchStart={() => !controlsLocked && setIsScrubbing(true)}
+            onChange={(e) => {
+              if (controlsLocked) return;
+              setDisplayTime(Number(e.target.value));
+            }}
+            onMouseUp={(e) => {
+              if (controlsLocked) return;
+              const target = Number((e.target as HTMLInputElement).value);
+              setIsScrubbing(false);
+              setEndedSourceKey(null);
+              try {
+                playerRef.current?.seekTo(target, true);
+              } catch {
+                // ignore
+              }
+              lastReportedTimeRef.current = target;
+              lastReportedAtRef.current = Date.now();
+              onSeekRef.current?.(target);
+            }}
+            onTouchEnd={(e) => {
+              if (controlsLocked) return;
+              const target = Number((e.target as HTMLInputElement).value);
+              setIsScrubbing(false);
+              setEndedSourceKey(null);
+              try {
+                playerRef.current?.seekTo(target, true);
+              } catch {
+                // ignore
+              }
+              lastReportedTimeRef.current = target;
+              lastReportedAtRef.current = Date.now();
+              onSeekRef.current?.(target);
+            }}
+            onKeyUp={(e) => {
+              if (controlsLocked) return;
+              const target = Number((e.target as HTMLInputElement).value);
+              setEndedSourceKey(null);
+              try {
+                playerRef.current?.seekTo(target, true);
+              } catch {
+                // ignore
+              }
+              lastReportedTimeRef.current = target;
+              lastReportedAtRef.current = Date.now();
+              onSeekRef.current?.(target);
+            }}
+            className="vibe-slider flex-1 min-w-0 disabled:opacity-65 disabled:cursor-default cursor-pointer"
+          />
+          <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 tabular-nums w-9 shrink-0">
+            {formatTimeLabel(safeDuration)}
+          </span>
+        </div>
+      )}
 
       {/* Synced Playback Control Bar */}
       <div className="px-3 sm:px-4 py-2.5 bg-slate-50 dark:bg-[#0B132B] border-t border-slate-200 dark:border-white/10 flex items-center justify-between gap-2 sm:gap-3">
@@ -689,6 +878,7 @@ export function YouTubePlayer({
               } catch {
                 sec = undefined;
               }
+              if (!playback.isPlaying) setEndedSourceKey(null);
               onTogglePlay(!playback.isPlaying, sec);
             }}
             aria-label={playback.isPlaying ? "Pause video" : "Play video"}
@@ -760,26 +950,33 @@ export function YouTubePlayer({
 
         {/* Right Controls */}
         <div className="flex items-center gap-1.5 shrink-0">
-          {!controlsLocked && (
-            <select
-              aria-label="Playback quality"
-              value={playback.quality ?? "default"}
-              onChange={(e) =>
-                onQualityChange?.(e.target.value as PlaybackQuality)
+          {/* Local Quality Selector — independent per member (Host AND non-hosts) */}
+          <select
+            aria-label="Local playback quality"
+            title="Video quality (for your device only)"
+            value={localQuality}
+            onChange={(e) => {
+              const next = e.target.value as PlaybackQuality;
+              setLocalQuality(next);
+              try {
+                playerRef.current?.setPlaybackQuality(next);
+              } catch {
+                // ignore
               }
-              className="hidden sm:block h-8 px-2 rounded-full bg-white dark:bg-white/10 border border-slate-200 dark:border-white/15 text-[11px] font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-cyan-400 cursor-pointer"
-            >
-              {QUALITY_OPTIONS.map((opt) => (
-                <option
-                  key={opt.value}
-                  value={opt.value}
-                  className="bg-white dark:bg-[#0B132B] text-slate-900 dark:text-white"
-                >
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          )}
+              onQualityChange?.(next);
+            }}
+            className="h-8 px-1.5 sm:px-2 rounded-full bg-white dark:bg-white/10 border border-slate-200 dark:border-white/15 text-[10px] sm:text-[11px] font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-cyan-400 cursor-pointer"
+          >
+            {QUALITY_OPTIONS.map((opt) => (
+              <option
+                key={opt.value}
+                value={opt.value}
+                className="bg-white dark:bg-[#0B132B] text-slate-900 dark:text-white"
+              >
+                {opt.label}
+              </option>
+            ))}
+          </select>
 
           <button
             type="button"

@@ -61,6 +61,7 @@ export interface RoomMemberPresence {
   avatarColor: string;
   isHost: boolean;
   seatIndex: number;
+  hostMuted?: boolean;
   joinedAt: number;
   lastSeen: number;
 }
@@ -802,6 +803,13 @@ export async function upsertRoomMember(
       });
       return;
     }
+    let isPersistentlyMuted = false;
+    try {
+      const muteSnap = await getDoc(doc(db, "rooms", cleanId, "mutes", actor.user.uid));
+      isPersistentlyMuted = muteSnap.exists();
+    } catch {
+      isPersistentlyMuted = false;
+    }
     await setDoc(ref, {
       uid: actor.user.uid,
       name: displayName,
@@ -810,6 +818,7 @@ export async function upsertRoomMember(
       avatarColor: safeColor(actor.avatarColor),
       isHost: Boolean(isHost),
       seatIndex: -1,
+      hostMuted: isPersistentlyMuted,
       joinedAt: serverTimestamp(),
       lastSeen: serverTimestamp(),
     });
@@ -899,6 +908,7 @@ export function subscribeToRoomMembers(
             typeof raw.seatIndex === "number" && Number.isInteger(raw.seatIndex)
               ? raw.seatIndex
               : -1,
+          hostMuted: Boolean(raw.hostMuted),
           joinedAt: toMillis(raw.joinedAt),
           lastSeen: toMillis(raw.lastSeen),
         };
@@ -1292,12 +1302,15 @@ export async function claimRoomSeat(
   isHost: boolean,
   isMuted: boolean,
   previousSeatIndex: number | null,
-  onError?: (message: string) => void
+  onError?: (message: string) => void,
+  preserveHostMuted = false
 ): Promise<boolean> {
   const cleanId = safeRoomId(roomId);
   if (!cleanId || seatIndex < 0 || seatIndex > 11) return false;
   const db = getFirebaseDb();
   const displayName = safeDisplayName(actor.displayName, actor.user);
+  const hostMutedFlag = Boolean(preserveHostMuted);
+  const effectiveMuted = hostMutedFlag || Boolean(isMuted);
 
   const commitClaim = async (includePrevDelete: boolean) => {
     const batch = writeBatch(db);
@@ -1313,7 +1326,8 @@ export async function claimRoomSeat(
       avatarColor: safeColor(actor.avatarColor),
       level: Math.max(1, Math.min(999, Math.round(actor.level || 1))),
       role: isHost ? "HOST" : "MEMBER",
-      isMuted: Boolean(isMuted),
+      isMuted: effectiveMuted,
+      hostMuted: hostMutedFlag,
       isSpeaking: false,
       joinedAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -1389,7 +1403,51 @@ export async function updateRoomSeatMic(
       updatedAt: serverTimestamp(),
     });
   } catch {
-    // Ignore if seat was released
+    // Ignore if seat was released or host-muted
+  }
+}
+
+export async function setRoomSeatHostMuted(
+  roomId: string,
+  seatIndex: number,
+  occupantUid: string,
+  hostMuted: boolean
+): Promise<void> {
+  const cleanId = safeRoomId(roomId);
+  if (!cleanId || !occupantUid || seatIndex < 0 || seatIndex > 11) return;
+  try {
+    const db = getFirebaseDb();
+    const batch = writeBatch(db);
+    const muteRef = doc(db, "rooms", cleanId, "mutes", occupantUid);
+    if (hostMuted) {
+      batch.set(muteRef, {
+        uid: occupantUid,
+        mutedAt: serverTimestamp(),
+      });
+    } else {
+      batch.delete(muteRef);
+    }
+    batch.update(doc(db, "rooms", cleanId, "members", occupantUid), {
+      hostMuted: Boolean(hostMuted),
+      lastSeen: serverTimestamp(),
+    });
+    batch.update(
+      doc(db, "rooms", cleanId, "seats", String(seatIndex)),
+      hostMuted
+        ? {
+            hostMuted: true,
+            isMuted: true,
+            isSpeaking: false,
+            updatedAt: serverTimestamp(),
+          }
+        : {
+            hostMuted: false,
+            updatedAt: serverTimestamp(),
+          }
+    );
+    await batch.commit();
+  } catch {
+    // Host-only operation
   }
 }
 
@@ -1435,6 +1493,7 @@ export async function setRoomSeatLocked(
           level: 1,
           role: "MEMBER",
           isMuted: true,
+          hostMuted: false,
           isSpeaking: false,
           updatedAt: serverTimestamp(),
         });
@@ -1489,6 +1548,7 @@ export function subscribeToRoomSeats(
             status: "locked",
             user: null,
             isMuted: true,
+            hostMuted: false,
             isSpeaking: false,
             isPartnerSeat: idx === 1,
           };
@@ -1499,6 +1559,8 @@ export function subscribeToRoomSeats(
               : "MEMBER";
           const color = safeColor(String(raw.avatarColor ?? "#0ea5e9"));
           const name = String(raw.name ?? "Member");
+          const hostMuted = Boolean(raw.hostMuted);
+          const isMuted = hostMuted || Boolean(raw.isMuted);
           seats[idx] = {
             index: idx,
             status: "occupied",
@@ -1515,8 +1577,9 @@ export function subscribeToRoomSeats(
               role,
               isOnline: true,
             },
-            isMuted: Boolean(raw.isMuted),
-            isSpeaking: Boolean(raw.isSpeaking) && !Boolean(raw.isMuted),
+            isMuted,
+            hostMuted,
+            isSpeaking: Boolean(raw.isSpeaking) && !isMuted,
             isPartnerSeat: idx === 1,
           };
         }

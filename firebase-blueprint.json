@@ -175,6 +175,7 @@
         "avatarColor": { "type": "string", "maxLength": 9 },
         "isHost": { "type": "boolean" },
         "seatIndex": { "type": "integer", "minimum": -1, "maximum": 11 },
+        "hostMuted": { "type": "boolean" },
         "joinedAt": { "type": "string", "format": "date-time" },
         "lastSeen": { "type": "string", "format": "date-time" }
       },
@@ -252,6 +253,7 @@
         "level": { "type": "integer", "minimum": 1, "maximum": 999 },
         "role": { "type": "string", "enum": ["HOST", "MEMBER"] },
         "isMuted": { "type": "boolean" },
+        "hostMuted": { "type": "boolean" },
         "isSpeaking": { "type": "boolean" },
         "joinedAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -317,6 +319,16 @@
       },
       "required": ["uid", "bannedAt"]
     },
+    "RoomMute": {
+      "title": "Persistent Room Mic Mute Lock",
+      "description": "Host-managed mute lock persisted across unseat/re-seat and leave/rejoin cycles.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "mutedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "mutedAt"]
+    },
     "RoomSignal": {
       "title": "WebRTC Voice Signaling Message",
       "description": "Ephemeral WebRTC offer/answer/ICE candidate exchanged between seated room members.",
@@ -367,6 +379,10 @@
     "/rooms/{roomId}/bans/{uid}": {
       "schema": "RoomBan",
       "description": "Host-managed ban list preventing kicked users from rejoining."
+    },
+    "/rooms/{roomId}/mutes/{uid}": {
+      "schema": "RoomMute",
+      "description": "Host-managed persistent mic mute lock surviving seat changes and leave/rejoin cycles."
     },
     "/rooms/{roomId}/members/{uid}": {
       "schema": "RoomMember",

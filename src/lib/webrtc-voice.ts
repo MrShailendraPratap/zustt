@@ -25,12 +25,17 @@ interface PeerEntry {
   pendingIce: RTCIceCandidateInit[];
   remoteDescSet: boolean;
   makingOffer: boolean;
+  source?: MediaStreamAudioSourceNode;
+  analyser?: AnalyserNode;
+  data?: Uint8Array<ArrayBuffer>;
+  isSpeaking?: boolean;
 }
 
 export interface VoiceMeshOptions {
   roomId: string;
   myUid: string;
   onSpeakingChange?: (speaking: boolean) => void;
+  onRemoteSpeakingChange?: (peerUid: string, speaking: boolean) => void;
   onError?: (message: string) => void;
 }
 
@@ -42,13 +47,18 @@ export class RoomVoiceMesh {
   private roomId: string;
   private myUid: string;
   private onSpeakingChange?: (speaking: boolean) => void;
+  private onRemoteSpeakingChange?: (peerUid: string, speaking: boolean) => void;
   private onError?: (message: string) => void;
 
   private peers = new Map<string, PeerEntry>();
   private allowedPeerUids = new Set<string>();
+  private mutedPeerUids = new Set<string>();
   private amISeated = false;
   private localStream: MediaStream | null = null;
   private audioContext: AudioContext | null = null;
+  private localSource: MediaStreamAudioSourceNode | null = null;
+  private localAnalyser: AnalyserNode | null = null;
+  private localData: Uint8Array<ArrayBuffer> | null = null;
   private analyserTimer: number | null = null;
   private unsubSignals: Unsubscribe | null = null;
   private voiceMuted = false;
@@ -61,6 +71,7 @@ export class RoomVoiceMesh {
     this.roomId = options.roomId;
     this.myUid = options.myUid;
     this.onSpeakingChange = options.onSpeakingChange;
+    this.onRemoteSpeakingChange = options.onRemoteSpeakingChange;
     this.onError = options.onError;
   }
 
@@ -103,9 +114,24 @@ export class RoomVoiceMesh {
   setSpeaker(muted: boolean, volume: number): void {
     this.voiceMuted = muted;
     this.voiceVolume = Math.max(0, Math.min(100, volume));
-    this.peers.forEach(({ audioEl }) => {
-      audioEl.muted = this.voiceMuted;
-      audioEl.volume = this.voiceMuted ? 0 : this.voiceVolume / 100;
+    this.peers.forEach(({ audioEl }, peerUid) => {
+      const effectiveMuted = this.voiceMuted || this.mutedPeerUids.has(peerUid);
+      audioEl.muted = effectiveMuted;
+      audioEl.volume = effectiveMuted ? 0 : this.voiceVolume / 100;
+    });
+  }
+
+  setMutedPeerUids(peerUids: string[]): void {
+    this.mutedPeerUids = new Set(peerUids.filter(Boolean));
+    this.peers.forEach((entry, peerUid) => {
+      const peerMuted = this.mutedPeerUids.has(peerUid);
+      const effectiveMuted = this.voiceMuted || peerMuted;
+      entry.audioEl.muted = effectiveMuted;
+      entry.audioEl.volume = effectiveMuted ? 0 : this.voiceVolume / 100;
+      if (peerMuted && entry.isSpeaking) {
+        entry.isSpeaking = false;
+        this.onRemoteSpeakingChange?.(peerUid, false);
+      }
     });
   }
 
@@ -120,8 +146,11 @@ export class RoomVoiceMesh {
     }
 
     const ok = await this.ensureLocalAudio();
-    if (!ok) {
-      this.micMuted = true;
+    if (!ok || this.micMuted || this.destroyed) {
+      if (!ok) this.micMuted = true;
+      this.localStream?.getAudioTracks().forEach((track) => {
+        track.enabled = false;
+      });
       return false;
     }
 
@@ -174,15 +203,24 @@ export class RoomVoiceMesh {
       this.analyserTimer = null;
     }
     try {
+      this.localSource?.disconnect();
+    } catch {
+      // ignore
+    }
+    this.localSource = null;
+    this.localAnalyser = null;
+    this.localData = null;
+
+    for (const uid of Array.from(this.peers.keys())) {
+      this.closePeer(uid);
+    }
+
+    try {
       void this.audioContext?.close();
     } catch {
       // ignore
     }
     this.audioContext = null;
-
-    for (const uid of Array.from(this.peers.keys())) {
-      this.closePeer(uid);
-    }
 
     this.localStream?.getTracks().forEach((t) => t.stop());
     this.localStream = null;
@@ -207,6 +245,11 @@ export class RoomVoiceMesh {
         stream.getTracks().forEach((t) => t.stop());
         return false;
       }
+      if (this.micMuted) {
+        stream.getAudioTracks().forEach((t) => {
+          t.enabled = false;
+        });
+      }
       this.localStream = stream;
 
       // Attach local audio track to all existing peer connections & renegotiate with EVERY peer
@@ -230,7 +273,7 @@ export class RoomVoiceMesh {
         void this.createAndSendOffer(peerUid, entry);
       }
 
-      this.startSpeakingDetector(stream);
+      this.attachLocalAnalyser(stream);
       return true;
     } catch {
       this.onError?.("Microphone permission denied. Enable mic access to speak.");
@@ -239,8 +282,11 @@ export class RoomVoiceMesh {
   }
 
   resumeRemoteAudio(): void {
-    this.peers.forEach(({ audioEl }) => {
-      if (audioEl.srcObject && !this.voiceMuted) {
+    if (this.audioContext?.state === "suspended") {
+      void this.audioContext.resume().catch(() => undefined);
+    }
+    this.peers.forEach(({ audioEl }, peerUid) => {
+      if (audioEl.srcObject && !this.voiceMuted && !this.mutedPeerUids.has(peerUid)) {
         void audioEl.play().catch(() => {
           // ignore if still blocked
         });
@@ -248,35 +294,101 @@ export class RoomVoiceMesh {
     });
   }
 
-  private startSpeakingDetector(stream: MediaStream): void {
+  private ensureAudioContext(): AudioContext | null {
+    if (this.destroyed) return null;
+    if (this.audioContext) {
+      if (this.audioContext.state === "suspended") {
+        void this.audioContext.resume().catch(() => undefined);
+      }
+      return this.audioContext;
+    }
     try {
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext?: typeof AudioContext })
           .webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      this.audioContext = ctx;
+      if (!AudioCtx) return null;
+      this.audioContext = new AudioCtx();
+      return this.audioContext;
+    } catch {
+      return null;
+    }
+  }
+
+  private ensureAnalyserLoop(): void {
+    if (this.analyserTimer !== null || this.destroyed) return;
+    const SPEECH_THRESHOLD = 18;
+    this.analyserTimer = window.setInterval(() => {
+      if (this.destroyed) return;
+
+      // Local microphone speaking level
+      if (this.localAnalyser && this.localData && !this.micMuted && this.amISeated) {
+        this.localAnalyser.getByteFrequencyData(this.localData);
+        let sum = 0;
+        for (let i = 0; i < this.localData.length; i += 1) sum += this.localData[i];
+        this.reportSpeaking(sum / this.localData.length > SPEECH_THRESHOLD);
+      } else {
+        this.reportSpeaking(false);
+      }
+
+      // Remote peer WebRTC speaking levels
+      this.peers.forEach((entry, peerUid) => {
+        if (!entry.analyser || !entry.data) return;
+        if (this.mutedPeerUids.has(peerUid)) {
+          if (entry.isSpeaking) {
+            entry.isSpeaking = false;
+            this.onRemoteSpeakingChange?.(peerUid, false);
+          }
+          return;
+        }
+        entry.analyser.getByteFrequencyData(entry.data);
+        let sum = 0;
+        for (let i = 0; i < entry.data.length; i += 1) sum += entry.data[i];
+        const speaking = sum / entry.data.length > SPEECH_THRESHOLD;
+        if (speaking !== Boolean(entry.isSpeaking)) {
+          entry.isSpeaking = speaking;
+          this.onRemoteSpeakingChange?.(peerUid, speaking);
+        }
+      });
+    }, 100);
+  }
+
+  private attachLocalAnalyser(stream: MediaStream): void {
+    const ctx = this.ensureAudioContext();
+    if (!ctx) return;
+    try {
+      this.localSource?.disconnect();
       const source = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
       source.connect(analyser);
-      const data = new Uint8Array(analyser.frequencyBinCount);
-
-      this.analyserTimer = window.setInterval(() => {
-        if (this.destroyed || this.micMuted) {
-          this.reportSpeaking(false);
-          return;
-        }
-        analyser.getByteFrequencyData(data);
-        let sum = 0;
-        for (let i = 0; i < data.length; i += 1) sum += data[i];
-        const avg = sum / data.length;
-        this.reportSpeaking(avg > 22);
-      }, 280);
+      this.localSource = source;
+      this.localAnalyser = analyser;
+      this.localData = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
+      this.ensureAnalyserLoop();
     } catch {
       // Speaking detector is optional
     }
+  }
+
+  private attachRemoteAnalyser(peerUid: string, entry: PeerEntry, stream: MediaStream): void {
+    const ctx = this.ensureAudioContext();
+    if (!ctx) return;
+    try {
+      entry.source?.disconnect();
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      source.connect(analyser);
+      entry.source = source;
+      entry.analyser = analyser;
+      entry.data = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
+      entry.isSpeaking = false;
+      this.ensureAnalyserLoop();
+    } catch {
+      // Speaking detector is optional
+    }
+    void peerUid;
   }
 
   private reportSpeaking(speaking: boolean): void {
@@ -289,12 +401,13 @@ export class RoomVoiceMesh {
     const existing = this.peers.get(peerUid);
     if (existing) return existing;
 
+    const effectiveMuted = this.voiceMuted || this.mutedPeerUids.has(peerUid);
     const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
     const audioEl = document.createElement("audio");
     audioEl.autoplay = true;
     audioEl.setAttribute("playsinline", "true");
-    audioEl.muted = this.voiceMuted;
-    audioEl.volume = this.voiceMuted ? 0 : this.voiceVolume / 100;
+    audioEl.muted = effectiveMuted;
+    audioEl.volume = effectiveMuted ? 0 : this.voiceVolume / 100;
     audioEl.style.display = "none";
     document.body.appendChild(audioEl);
 
@@ -327,12 +440,14 @@ export class RoomVoiceMesh {
     pc.ontrack = (event) => {
       const [remoteStream] = event.streams;
       if (!remoteStream) return;
+      const trackMuted = this.voiceMuted || this.mutedPeerUids.has(peerUid);
       audioEl.srcObject = remoteStream;
-      audioEl.muted = this.voiceMuted;
-      audioEl.volume = this.voiceMuted ? 0 : this.voiceVolume / 100;
+      audioEl.muted = trackMuted;
+      audioEl.volume = trackMuted ? 0 : this.voiceVolume / 100;
       void audioEl.play().catch(() => {
         // Browser may require a user gesture before unmuted autoplay
       });
+      this.attachRemoteAnalyser(peerUid, entry, remoteStream);
     };
 
     pc.onconnectionstatechange = () => {
@@ -500,6 +615,18 @@ export class RoomVoiceMesh {
     const entry = this.peers.get(peerUid);
     if (!entry) return;
     this.peers.delete(peerUid);
+    if (entry.isSpeaking) {
+      entry.isSpeaking = false;
+      this.onRemoteSpeakingChange?.(peerUid, false);
+    }
+    try {
+      entry.source?.disconnect();
+    } catch {
+      // ignore
+    }
+    entry.source = undefined;
+    entry.analyser = undefined;
+    entry.data = undefined;
     try {
       entry.pc.close();
     } catch {
