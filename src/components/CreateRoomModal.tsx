@@ -54,6 +54,7 @@ function CreateRoomForm({
   const [title, setTitle] = useState("");
   const [hasPassword, setHasPassword] = useState(false);
   const [pin, setPin] = useState("");
+  const [pinError, setPinError] = useState("");
   const [mode, setMode] = useState<RoomMode>(initialMode ?? "Video");
   const [tag, setTag] = useState<RoomTag>("Friends");
   const [creating, setCreating] = useState(false);
@@ -62,11 +63,12 @@ function CreateRoomForm({
     e.preventDefault();
     if (creating) return;
 
-    const cleanPassword = pin.trim();
-    if (hasPassword && cleanPassword.length < 6) {
-      showToast("Please enter a password of at least 6 characters.", "warning");
+    const cleanPassword = pin.replace(/\D/g, "").slice(0, 4);
+    if (hasPassword && cleanPassword.length !== 4) {
+      setPinError("Password must be exactly 4 digits");
       return;
     }
+    setPinError("");
 
     setCreating(true);
     const authUser = await ensureRoomAuthUser((msg) => showToast(msg, "warning"));
@@ -135,7 +137,7 @@ function CreateRoomForm({
             </div>
             <div>
               <h2 className="font-display text-lg font-bold leading-tight">
-                Create Study / Video Room
+                Create Live / Video Room
               </h2>
               <p className="text-[11px] text-white/85">
                 Generates a unique 7-digit Room ID
@@ -205,22 +207,33 @@ function CreateRoomForm({
             </div>
 
             {hasPassword && (
-              <div className="pt-2.5 border-t border-slate-200 dark:border-white/10 flex items-center justify-between gap-3">
-                <label
-                  htmlFor="create-room-pin"
-                  className="text-xs text-slate-600 dark:text-slate-300 font-semibold shrink-0"
-                >
-                  Password
-                </label>
-                <input
-                  id="create-room-pin"
-                  type="password"
-                  maxLength={64}
-                  value={pin}
-                  onChange={(e) => setPin(e.target.value)}
-                  placeholder="Min 6 chars"
-                  className="flex-1 max-w-[190px] h-10 px-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-white/15 focus:border-sky-500 focus:outline-none text-sm text-slate-900 dark:text-cyan-300"
-                />
+              <div className="pt-2.5 border-t border-slate-200 dark:border-white/10 space-y-2">
+                <div className="flex items-center justify-between gap-3">
+                  <label
+                    htmlFor="create-room-pin"
+                    className="text-xs text-slate-600 dark:text-slate-300 font-semibold shrink-0"
+                  >
+                    Password
+                  </label>
+                  <input
+                    id="create-room-pin"
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={pin}
+                    onChange={(e) => {
+                      setPin(e.target.value.replace(/\D/g, "").slice(0, 4));
+                      setPinError("");
+                    }}
+                    placeholder="4-digit PIN"
+                    className="flex-1 max-w-[190px] h-10 px-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-white/15 focus:border-sky-500 focus:outline-none text-sm font-mono tracking-[0.25em] text-center text-slate-900 dark:text-cyan-300 placeholder:font-sans placeholder:tracking-normal"
+                  />
+                </div>
+                {pinError && (
+                  <p role="alert" className="text-xs font-medium text-rose-500 text-right">
+                    {pinError}
+                  </p>
+                )}
               </div>
             )}
           </div>

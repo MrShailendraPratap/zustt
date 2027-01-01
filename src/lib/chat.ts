@@ -728,7 +728,8 @@ export function subscribeToChats(
   const db = getFirebaseDb();
   const q = query(
     collection(db, "chats"),
-    where("participants", "array-contains", myUid)
+    where("participants", "array-contains", myUid),
+    limit(50)
   );
 
   return onSnapshot(

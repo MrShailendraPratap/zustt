@@ -6,6 +6,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -51,6 +52,7 @@ export interface SyncedRoomMedia {
   tag: RoomTag;
   status: RoomDocStatus;
   isPrivate: boolean;
+  expiresAt?: number;
 }
 
 export interface RoomMemberPresence {
@@ -83,6 +85,13 @@ export interface RoomDirectoryInfo {
   status: RoomDocStatus;
   isPrivate: boolean;
   updatedAt: number;
+  expiresAt?: number;
+}
+
+export const ROOM_TTL_MS = 24 * 60 * 60 * 1000;
+
+export function isRoomExpiredAt(expiresAt?: number, nowMs = Date.now()): boolean {
+  return typeof expiresAt === "number" && Number.isFinite(expiresAt) && expiresAt > 0 && expiresAt <= nowMs;
 }
 
 export type LookupRoomResult =
@@ -256,6 +265,21 @@ function isValidQueueVideo(item: VideoItem): boolean {
   return Boolean(item && typeof item.id === "string" && VIDEO_ID_RE.test(item.id));
 }
 
+function toOptionalMillis(val: unknown): number | undefined {
+  if (val === undefined || val === null) return undefined;
+  if (val instanceof Timestamp) return val.toMillis();
+  if (
+    typeof val === "object" &&
+    val !== null &&
+    "toMillis" in val &&
+    typeof (val as { toMillis: unknown }).toMillis === "function"
+  ) {
+    return (val as { toMillis: () => number }).toMillis();
+  }
+  if (typeof val === "number" && Number.isFinite(val) && val > 0) return val;
+  return undefined;
+}
+
 function mapRoomMedia(raw: Record<string, unknown>, fallbackRoomId = ""): SyncedRoomMedia {
   const hostName = String(raw.hostName ?? raw.updatedBy ?? "Host");
   return {
@@ -282,6 +306,7 @@ function mapRoomMedia(raw: Record<string, unknown>, fallbackRoomId = ""): Synced
     tag: safeTag(raw.tag),
     status: raw.status === "closed" ? "closed" : "active",
     isPrivate: Boolean(raw.isPrivate),
+    expiresAt: toOptionalMillis(raw.expiresAt),
   };
 }
 
@@ -316,12 +341,13 @@ export async function hashRoomPassword(password: string, roomId: string): Promis
 }
 
 /**
- * Real-time subscription to ALL active rooms in the PII-free/UID-free `roomDirectory` collection.
- * Closed rooms disappear immediately.
+ * Real-time subscription to ALL active, non-expired rooms in the PII-free/UID-free `roomDirectory` collection.
+ * Closed or expired rooms disappear immediately; expired IDs are passed to `onExpired` for cleanup.
  */
 export function subscribeToActiveLiveRooms(
   onUpdate: (rooms: RoomDirectoryInfo[]) => void,
-  onError?: (err: unknown) => void
+  onError?: (err: unknown) => void,
+  onExpired?: (expiredRoomIds: string[]) => void
 ): Unsubscribe {
   const db = getFirebaseDb();
   const q = query(
@@ -332,23 +358,38 @@ export function subscribeToActiveLiveRooms(
   return onSnapshot(
     q,
     (snap) => {
-      const rooms: RoomDirectoryInfo[] = snap.docs
-        .map((d) => {
-          const raw = d.data() as Record<string, unknown>;
-          const status: RoomDocStatus = raw.status === "closed" ? "closed" : "active";
-          return {
-            roomId: String(raw.roomId ?? d.id),
-            title: String(raw.title ?? `Watch Room #${d.id}`),
-            mode: safeMode(raw.mode),
-            tag: safeTag(raw.tag),
-            hostName: String(raw.hostName ?? "Host"),
-            status,
-            isPrivate: Boolean(raw.isPrivate),
-            updatedAt: toMillis(raw.updatedAt),
-          };
-        })
-        .filter((r) => r.status === "active" && ROOM_ID_RE.test(r.roomId))
-        .sort((a, b) => b.updatedAt - a.updatedAt);
+      const nowMs = Date.now();
+      const expiredIds: string[] = [];
+      const rooms: RoomDirectoryInfo[] = [];
+
+      for (const d of snap.docs) {
+        const raw = d.data() as Record<string, unknown>;
+        const roomId = String(raw.roomId ?? d.id);
+        if (!ROOM_ID_RE.test(roomId)) continue;
+        const status: RoomDocStatus = raw.status === "closed" ? "closed" : "active";
+        const expiresAt = toOptionalMillis(raw.expiresAt);
+        if (isRoomExpiredAt(expiresAt, nowMs)) {
+          expiredIds.push(roomId);
+          continue;
+        }
+        if (status !== "active") continue;
+        rooms.push({
+          roomId,
+          title: String(raw.title ?? `Watch Room #${d.id}`),
+          mode: safeMode(raw.mode),
+          tag: safeTag(raw.tag),
+          hostName: String(raw.hostName ?? "Host"),
+          status,
+          isPrivate: Boolean(raw.isPrivate),
+          updatedAt: toMillis(raw.updatedAt),
+          expiresAt,
+        });
+      }
+
+      rooms.sort((a, b) => b.updatedAt - a.updatedAt);
+      if (expiredIds.length > 0) {
+        onExpired?.(expiredIds);
+      }
       onUpdate(rooms);
     },
     (err) => {
@@ -371,6 +412,10 @@ export async function lookupExistingRoom(roomId: string): Promise<LookupRoomResu
     if (!snap.exists()) return { status: "missing" };
     const raw = snap.data() as Record<string, unknown>;
     const status: RoomDocStatus = raw.status === "closed" ? "closed" : "active";
+    const expiresAt = toOptionalMillis(raw.expiresAt);
+    if (isRoomExpiredAt(expiresAt)) {
+      return { status: "closed" };
+    }
     if (status === "closed") return { status: "closed" };
     return {
       status: "active",
@@ -383,6 +428,7 @@ export async function lookupExistingRoom(roomId: string): Promise<LookupRoomResu
         status,
         isPrivate: Boolean(raw.isPrivate),
         updatedAt: toMillis(raw.updatedAt),
+        expiresAt,
       },
     };
   } catch (err) {
@@ -402,7 +448,8 @@ export async function isAlreadyRoomMemberOrHost(roomId: string): Promise<boolean
     const snap = await getDoc(doc(db, "rooms", cleanId));
     if (!snap.exists()) return false;
     const raw = snap.data() as Record<string, unknown>;
-    return raw.status !== "closed";
+    const expiresAt = toOptionalMillis(raw.expiresAt);
+    return raw.status !== "closed" && !isRoomExpiredAt(expiresAt);
   } catch {
     return false;
   }
@@ -430,8 +477,8 @@ export async function createUniqueFirestoreRoom(
   const isPrivate = Boolean(meta.isPrivate);
   const rawPassword = meta.password?.trim() ?? "";
 
-  if (isPrivate && rawPassword.length < 6) {
-    return { ok: false, error: "Private room password must be at least 6 characters." };
+  if (isPrivate && !/^\d{4}$/.test(rawPassword)) {
+    return { ok: false, error: "Password must be exactly 4 digits." };
   }
 
   let chosenId = "";
@@ -456,6 +503,8 @@ export async function createUniqueFirestoreRoom(
   const mode = safeMode(meta.mode);
   const tag = safeTag(meta.tag);
   const passwordHash = isPrivate ? await hashRoomPassword(rawPassword, chosenId) : "";
+  const expiresAtMs = Date.now() + ROOM_TTL_MS;
+  const expiresAtTs = Timestamp.fromMillis(expiresAtMs);
 
   try {
     const batch = writeBatch(db);
@@ -480,6 +529,7 @@ export async function createUniqueFirestoreRoom(
       updatedByUid: user.uid,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
+      expiresAt: expiresAtTs,
     });
     batch.set(doc(db, "roomDirectory", chosenId), {
       roomId: chosenId,
@@ -490,6 +540,7 @@ export async function createUniqueFirestoreRoom(
       isPrivate,
       status: "active",
       updatedAt: serverTimestamp(),
+      expiresAt: expiresAtTs,
     });
     if (isPrivate && passwordHash) {
       batch.set(doc(db, "rooms", chosenId, "secrets", "access"), {
@@ -519,6 +570,7 @@ export async function createUniqueFirestoreRoom(
         tag,
         status: "active",
         isPrivate,
+        expiresAt: expiresAtMs,
       },
     };
   } catch (err) {
@@ -708,6 +760,156 @@ export async function closeRoom(
   }
 }
 
+async function deleteSubcollectionBounded(
+  roomId: string,
+  subName: string,
+  batchSize: number,
+  options?: { onlyToUid?: string; maxRounds?: number }
+): Promise<{ ids: string[]; complete: boolean }> {
+  const db = getFirebaseDb();
+  const maxRounds = options?.maxRounds ?? 25;
+  const collectedIds: string[] = [];
+  for (let round = 0; round < maxRounds; round += 1) {
+    let snap;
+    try {
+      const colRef = collection(db, "rooms", roomId, subName);
+      const q = options?.onlyToUid
+        ? query(colRef, where("toUid", "==", options.onlyToUid), limit(batchSize))
+        : query(colRef, limit(batchSize));
+      snap = await getDocs(q);
+    } catch {
+      return { ids: collectedIds, complete: false };
+    }
+    if (snap.empty) return { ids: collectedIds, complete: true };
+    const batch = writeBatch(db);
+    for (const d of snap.docs) {
+      collectedIds.push(d.id);
+      batch.delete(d.ref);
+    }
+    try {
+      await batch.commit();
+    } catch {
+      return { ids: collectedIds, complete: false };
+    }
+    if (snap.size < batchSize) return { ids: collectedIds, complete: true };
+  }
+  return { ids: collectedIds, complete: false };
+}
+
+const cleanupInFlight = new Set<string>();
+
+/**
+ * Host-only permanent deletion of a room and its subcollections (`seats`, `members`,
+ * `messages`, `queue`, host-addressed `signals`, `bans`, `mutes`, `joinProofs`,
+ * `secrets/access`, `rooms/{roomId}`, and `roomDirectory/{roomId}`).
+ * Non-hosts exit immediately without attempting destructive reads or deletes.
+ * Marks status `closed` FIRST so all connected members disconnect immediately before
+ * subcollection and root docs are removed, and keeps root docs intact if a subcollection
+ * could not be fully cleared to prevent orphaned data or roomId reuse.
+ */
+export async function deleteRoomCompletely(
+  roomId: string,
+  callerUid: string,
+  isExpiredCleanup = false,
+  seats: Seat[] = []
+): Promise<boolean> {
+  const cleanId = safeRoomId(roomId);
+  if (!cleanId || !callerUid) return false;
+  if (cleanupInFlight.has(cleanId)) return false;
+  cleanupInFlight.add(cleanId);
+
+  const db = getFirebaseDb();
+  try {
+    // 1. Verify caller is the room host and collect memberIds for joinProofs cleanup
+    const knownUids = new Set<string>([callerUid]);
+    for (const seat of seats) {
+      if (seat.status === "occupied" && seat.user?.id) {
+        knownUids.add(seat.user.id);
+      }
+    }
+    let roomHostId = "";
+    let roomStatus: RoomDocStatus = "active";
+    let roomIsPrivate = false;
+    try {
+      const roomSnap = await getDoc(doc(db, "rooms", cleanId));
+      if (!roomSnap.exists()) return false;
+      const raw = roomSnap.data() as Record<string, unknown>;
+      roomHostId = String(raw.hostId ?? "");
+      roomStatus = raw.status === "closed" ? "closed" : "active";
+      roomIsPrivate = Boolean(raw.isPrivate);
+      if (Array.isArray(raw.memberIds)) {
+        for (const uid of raw.memberIds) {
+          if (typeof uid === "string" && uid) knownUids.add(uid);
+        }
+      }
+    } catch {
+      return false;
+    }
+
+    if (!roomHostId || roomHostId !== callerUid) {
+      return false;
+    }
+
+    // 2. Always close an active room first so peers disconnect immediately
+    if (roomStatus === "active" && !isExpiredCleanup) {
+      await closeRoom(cleanId, callerUid, seats);
+    }
+
+    // 3. Delete all subcollections in bounded chunks respecting Firestore list limits
+    const subcollections: Array<[string, number]> = [
+      ["seats", 12],
+      ["messages", 50],
+      ["queue", 20],
+      ["mutes", 50],
+      ["bans", 100],
+      ["members", 50],
+    ];
+    let allSubcollectionsCleared = true;
+    for (const [name, size] of subcollections) {
+      const res = await deleteSubcollectionBounded(cleanId, name, size);
+      if (name === "members" || name === "bans") {
+        for (const id of res.ids) knownUids.add(id);
+      }
+      if (!res.complete) {
+        allSubcollectionsCleared = false;
+      }
+    }
+
+    // Clean only signals addressed to the host (peer-only privacy rule preserved)
+    await deleteSubcollectionBounded(cleanId, "signals", 50, {
+      onlyToUid: callerUid,
+      maxRounds: 5,
+    });
+
+    // 4. Delete non-readable joinProofs/{uid} by known UIDs on private rooms
+    if (roomIsPrivate) {
+      for (const uid of knownUids) {
+        await deleteDoc(doc(db, "rooms", cleanId, "joinProofs", uid)).catch(() => undefined);
+      }
+    }
+
+    // 5. Do not delete root docs if a subcollection wasn't fully cleared (avoids orphans/reuse)
+    if (!allSubcollectionsCleared) {
+      return false;
+    }
+
+    // 6. Delete secrets/access (if private), root room, and directory docs atomically last
+    //    so a transient failure rolls back cleanly without stranding the room on retry.
+    const finalBatch = writeBatch(db);
+    if (roomIsPrivate) {
+      finalBatch.delete(doc(db, "rooms", cleanId, "secrets", "access"));
+    }
+    finalBatch.delete(doc(db, "rooms", cleanId));
+    finalBatch.delete(doc(db, "roomDirectory", cleanId));
+    await finalBatch.commit();
+    return true;
+  } catch {
+    return false;
+  } finally {
+    cleanupInFlight.delete(cleanId);
+  }
+}
+
 /**
  * Host-only removal of a non-host member UID from `rooms/{roomId}` and `members/{targetUid}`
  * so abusive or stale UIDs cannot exhaust the 50-member room cap.
@@ -722,19 +924,30 @@ export async function hostRemoveRoomMember(
   const db = getFirebaseDb();
 
   let resolvedSeat = seatIndex;
+  let roomIsPrivate = false;
   try {
-    const memberSnap = await getDoc(doc(db, "rooms", cleanId, "members", targetUid));
+    const [memberSnap, roomSnap] = await Promise.all([
+      getDoc(doc(db, "rooms", cleanId, "members", targetUid)),
+      getDoc(doc(db, "rooms", cleanId)),
+    ]);
     if (memberSnap.exists()) {
       const rawSeat = (memberSnap.data() as Record<string, unknown>).seatIndex;
       if (typeof rawSeat === "number" && Number.isInteger(rawSeat)) {
         resolvedSeat = rawSeat;
       }
     }
+    if (roomSnap.exists()) {
+      roomIsPrivate = Boolean((roomSnap.data() as Record<string, unknown>).isPrivate);
+    }
   } catch {
-    // Use passed seatIndex if fresh read fails
+    // Use passed seatIndex and default roomIsPrivate = false if fresh read fails
   }
 
-  const commitRemove = async (includeSeatDelete: boolean, includeMemberDelete: boolean) => {
+  const commitRemove = async (
+    includeSeatDelete: boolean,
+    includeMemberDelete: boolean,
+    includeJoinProofDelete: boolean
+  ) => {
     const batch = writeBatch(db);
     if (includeSeatDelete && resolvedSeat !== null && resolvedSeat >= 0 && resolvedSeat <= 11) {
       batch.delete(doc(db, "rooms", cleanId, "seats", String(resolvedSeat)));
@@ -742,7 +955,9 @@ export async function hostRemoveRoomMember(
     if (includeMemberDelete) {
       batch.delete(doc(db, "rooms", cleanId, "members", targetUid));
     }
-    batch.delete(doc(db, "rooms", cleanId, "joinProofs", targetUid));
+    if (includeJoinProofDelete) {
+      batch.delete(doc(db, "rooms", cleanId, "joinProofs", targetUid));
+    }
     batch.set(doc(db, "rooms", cleanId, "bans", targetUid), {
       uid: targetUid,
       bannedAt: serverTimestamp(),
@@ -754,26 +969,30 @@ export async function hostRemoveRoomMember(
     await batch.commit();
   };
 
-  try {
-    await commitRemove(resolvedSeat !== null && resolvedSeat >= 0 && resolvedSeat <= 11, true);
-    return true;
-  } catch {
-    if (resolvedSeat !== null && resolvedSeat >= 0 && resolvedSeat <= 11) {
-      try {
-        await commitRemove(false, true);
-        return true;
-      } catch {
-        // Fall through if members/{targetUid} does not exist
-      }
-    }
+  const hasSeat = resolvedSeat !== null && resolvedSeat >= 0 && resolvedSeat <= 11;
+  const attempts: Array<[boolean, boolean, boolean]> = [
+    ...(roomIsPrivate
+      ? [
+          [hasSeat, true, true] as [boolean, boolean, boolean],
+          [false, true, true] as [boolean, boolean, boolean],
+        ]
+      : []),
+    [hasSeat, true, false],
+    [false, true, false],
+    [false, false, false],
+  ];
+
+  for (const [incSeat, incMember, incProof] of attempts) {
     try {
-      await commitRemove(false, false);
+      await commitRemove(incSeat, incMember, incProof);
       return true;
-    } catch (err) {
-      console.warn("Host remove member failed:", err);
-      return false;
+    } catch {
+      // Try next narrower cleanup combination
     }
   }
+
+  console.warn("Host remove member failed for all cleanup attempts");
+  return false;
 }
 
 /* =========================
@@ -993,6 +1212,11 @@ export function subscribeToRoomPlayback(
       }
       const raw = snap.data() as Record<string, unknown>;
       if (raw.status === "closed") {
+        onRoomClosed?.();
+        return;
+      }
+      const expiresAt = toOptionalMillis(raw.expiresAt);
+      if (isRoomExpiredAt(expiresAt)) {
         onRoomClosed?.();
         return;
       }

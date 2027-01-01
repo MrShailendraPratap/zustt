@@ -27,6 +27,7 @@ import {
   generateRoomId,
   getThumbnailForTag,
   INITIAL_PERSISTED_STATE,
+  LEGACY_MOCK_ROOM_IDS,
 } from "@/lib/mock-data";
 import { realtimeAdapter, type RealtimeEvent } from "@/lib/realtime";
 
@@ -744,12 +745,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<PersistedState>;
-        if (parsed && Array.isArray(parsed.rooms) && parsed.rooms.length > 0) {
+        if (parsed && typeof parsed === "object") {
+          const cleanRooms = Array.isArray(parsed.rooms)
+            ? parsed.rooms.filter((r) => r && !LEGACY_MOCK_ROOM_IDS.has(r.id))
+            : [];
+          const cleanRecent = Array.isArray(parsed.recentRoomIds)
+            ? parsed.recentRoomIds.filter((id) => !LEGACY_MOCK_ROOM_IDS.has(id))
+            : [];
+          const cleanJoined = Array.isArray(parsed.joinedRoomIds)
+            ? parsed.joinedRoomIds.filter((id) => !LEGACY_MOCK_ROOM_IDS.has(id))
+            : [];
+          const cleanFollowed = Array.isArray(parsed.followedRoomIds)
+            ? parsed.followedRoomIds.filter((id) => !LEGACY_MOCK_ROOM_IDS.has(id))
+            : [];
           dispatch({
             type: "HYDRATE",
             payload: {
               ...INITIAL_PERSISTED_STATE,
               ...parsed,
+              rooms: cleanRooms,
+              recentRoomIds: cleanRecent,
+              joinedRoomIds: cleanJoined,
+              followedRoomIds: cleanFollowed,
               audio: {
                 ...INITIAL_PERSISTED_STATE.audio,
                 ...(parsed.audio ?? {}),

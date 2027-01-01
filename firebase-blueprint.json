@@ -145,7 +145,8 @@
         "updatedBy": { "type": "string", "maxLength": 100 },
         "updatedByUid": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
       },
       "required": [
         "roomId",
@@ -284,7 +285,8 @@
         "hostName": { "type": "string", "maxLength": 100 },
         "isPrivate": { "type": "boolean" },
         "status": { "type": "string", "enum": ["active", "closed"] },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
       },
       "required": ["roomId", "title", "mode", "tag", "hostName", "isPrivate", "status", "updatedAt"]
     },

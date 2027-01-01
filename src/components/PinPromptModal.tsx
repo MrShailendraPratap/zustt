@@ -43,14 +43,12 @@ function PinPromptForm({
   const [error, setError] = useState("");
   const [verifying, setVerifying] = useState(false);
 
-  const isCloudPasswordMode = Boolean(onVerifyPassword);
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (verifying) return;
-    const entered = password.trim();
-    if (!entered) {
-      setError("Please enter the room password.");
+    const entered = password.replace(/\D/g, "").slice(0, 4);
+    if (entered.length !== 4) {
+      setError("Password must be exactly 4 digits");
       return;
     }
 
@@ -125,30 +123,22 @@ function PinPromptForm({
               htmlFor="join-room-pin"
               className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5"
             >
-              {isCloudPasswordMode ? "Room Password" : "Enter 4-digit PIN"}
+              4-digit PIN
             </label>
             <input
               id="join-room-pin"
               type="password"
-              inputMode={isCloudPasswordMode ? "text" : "numeric"}
-              maxLength={isCloudPasswordMode ? 64 : 4}
+              inputMode="numeric"
+              maxLength={4}
               autoFocus
               disabled={verifying}
               value={password}
               onChange={(e) => {
-                setPassword(
-                  isCloudPasswordMode
-                    ? e.target.value
-                    : e.target.value.replace(/\D/g, "").slice(0, 4)
-                );
+                setPassword(e.target.value.replace(/\D/g, "").slice(0, 4));
                 setError("");
               }}
-              placeholder={isCloudPasswordMode ? "Enter password" : "••••"}
-              className={`w-full h-12 px-4 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-white/15 focus:border-sky-500 focus:outline-none text-slate-900 dark:text-white placeholder:text-slate-400 ${
-                isCloudPasswordMode
-                  ? "text-sm"
-                  : "text-center font-mono text-xl tracking-[0.5em]"
-              }`}
+              placeholder="4-digit PIN"
+              className="w-full h-12 px-4 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-white/15 focus:border-sky-500 focus:outline-none text-slate-900 dark:text-white placeholder:text-slate-400 placeholder:text-sm placeholder:tracking-normal text-center font-mono text-xl tracking-[0.5em]"
             />
             {error && (
               <p role="alert" className="mt-2 text-xs font-medium text-rose-500">

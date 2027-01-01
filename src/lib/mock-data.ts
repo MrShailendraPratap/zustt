@@ -644,6 +644,15 @@ export const INITIAL_ROOMS: Room[] = [
   },
 ];
 
+export const LEGACY_MOCK_ROOM_IDS = new Set([
+  "9402817",
+  "7428193",
+  "5182940",
+  "6391042",
+  "8840219",
+  "9051283",
+]);
+
 export const INITIAL_PERSISTED_STATE: PersistedState = {
   currentUser: {
     ...CURRENT_USER,
@@ -652,10 +661,10 @@ export const INITIAL_PERSISTED_STATE: PersistedState = {
     id: "884012",
     level: 12,
   },
-  rooms: INITIAL_ROOMS,
-  recentRoomIds: ["9402817", "7428193", "5182940"],
-  joinedRoomIds: ["9402817", "7428193", "6391042"],
-  followedRoomIds: ["9402817", "7428193", "5182940", "8840219"],
+  rooms: [],
+  recentRoomIds: [],
+  joinedRoomIds: [],
+  followedRoomIds: [],
   audio: {
     videoVolume: 75,
     videoMuted: false,

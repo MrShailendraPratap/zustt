@@ -8,12 +8,14 @@ import {
   ensureRoomAuthUser,
   extractRoomIdFromInput,
   lookupExistingRoom,
+  type RoomDirectoryInfo,
 } from "@/lib/room-sync";
 import { Avatar } from "@/components/Avatar";
 import type { Room } from "@/types/room";
 
 interface SearchModalProps {
   open: boolean;
+  liveRooms?: RoomDirectoryInfo[];
   onClose: () => void;
   onSelectRoom?: (room: Room) => void;
   onJoinRoomId?: (roomId: string) => void;
@@ -21,6 +23,7 @@ interface SearchModalProps {
 
 export function SearchModal({
   open,
+  liveRooms = [],
   onClose,
   onSelectRoom,
   onJoinRoomId,
@@ -38,10 +41,10 @@ export function SearchModal({
 
   const matchingRooms =
     activeTab === "room" && trimmed
-      ? state.rooms.filter(
+      ? liveRooms.filter(
           (r) =>
-            r.id.includes(trimmed) ||
-            r.settings.title.toLowerCase().includes(trimmed.toLowerCase())
+            r.roomId.includes(trimmed) ||
+            r.title.toLowerCase().includes(trimmed.toLowerCase())
         )
       : [];
 
@@ -54,11 +57,16 @@ export function SearchModal({
         )
       : [];
 
-  const pickRoom = (room: Room) => {
+  const pickRoom = (room: RoomDirectoryInfo) => {
     setQuery("");
     setError("");
     onClose();
-    onSelectRoom?.(room);
+    if (onJoinRoomId) {
+      onJoinRoomId(room.roomId);
+      return;
+    }
+    const existingLocal = state.rooms.find((r) => r.id === room.roomId);
+    if (existingLocal) onSelectRoom?.(existingLocal);
   };
 
   const handleConfirm = async (e: React.FormEvent) => {
@@ -212,17 +220,18 @@ export function SearchModal({
               <div className="space-y-1.5 max-h-40 overflow-y-auto">
                 {matchingRooms.slice(0, 4).map((room) => (
                   <button
-                    key={room.id}
+                    key={room.roomId}
                     type="button"
                     onClick={() => pickRoom(room)}
                     className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-slate-50 dark:bg-slate-800 hover:bg-sky-50 dark:hover:bg-slate-700 border border-slate-200 dark:border-white/10 text-left transition"
                   >
                     <div className="min-w-0">
                       <p className="font-display text-sm font-bold text-slate-900 dark:text-white truncate">
-                        {room.settings.title}
+                        {room.title}
                       </p>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
-                        ID: {room.id}
+                        ID: {room.roomId}
+                        {room.isPrivate ? " • Private" : ""}
                       </p>
                     </div>
                     <ArrowRight className="w-4 h-4 text-sky-500 shrink-0" />

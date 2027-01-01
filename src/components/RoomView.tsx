@@ -23,10 +23,11 @@ import { realtimeAdapter } from "@/lib/realtime";
 import {
   addRoomQueueItem,
   claimRoomSeat,
-  closeRoom,
+  deleteRoomCompletely,
   ensureRoomAuthUser,
   getGuestDisplayLabel,
   hostRemoveRoomMember,
+  isRoomExpiredAt,
   joinExistingRoom,
   joinPrivateRoomWithPassword,
   leaveRoomMember,
@@ -159,6 +160,7 @@ export function RoomView() {
   const explicitlyLeavingRef = useRef<boolean>(false);
   const joinAttemptIdRef = useRef<number>(0);
   const cleanupTimerRef = useRef<number | null>(null);
+  const roomExpiresAtRef = useRef<number | undefined>(undefined);
   const membersPopoverRef = useRef<HTMLDivElement>(null);
 
   const room = useMemo(
@@ -324,12 +326,30 @@ export function RoomView() {
       seatMutedUidsRef.current = [];
       seatedStateRef.current = { peerUids: [], mutedPeerUids: [], amISeated: false };
       mySeatIndexRef.current = null;
-      showToast("Host has ended the room", "warning");
+      showToast("This room has ended", "warning");
       router.replace("/");
+    };
+
+    const expiryTimer = window.setInterval(() => {
+      if (cancelled || explicitlyLeavingRef.current) return;
+      if (isRoomExpiredAt(roomExpiresAtRef.current)) {
+        if (isHostRef.current && activeUid) {
+          void deleteRoomCompletely(roomId, activeUid, true);
+        }
+        handleRoomClosedByHost();
+      }
+    }, 15000);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        // Never pause on hidden; gently ensure remote WebRTC audio resumes on return
+        voiceMeshRef.current?.resumeRemoteAudio();
+      }
     };
 
     window.addEventListener("beforeunload", handlePageExit);
     window.addEventListener("pagehide", handlePageExit);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
 
     void (async () => {
       const authUser =
@@ -372,9 +392,17 @@ export function RoomView() {
       setPasswordGateInfo(null);
       joinedSuccessfully = true;
       const initialMedia = joinRes.media;
-      const syncKey = `${authUser.uid}:${roomId}`;
       const amHost = Boolean(initialMedia.hostId && authUser.uid === initialMedia.hostId);
       isHostRef.current = amHost;
+      roomExpiresAtRef.current = initialMedia.expiresAt;
+      if (isRoomExpiredAt(initialMedia.expiresAt)) {
+        if (amHost) {
+          void deleteRoomCompletely(roomId, authUser.uid, true);
+        }
+        handleRoomClosedByHost();
+        return;
+      }
+      const syncKey = `${authUser.uid}:${roomId}`;
 
       // Keep the browser URL shareable as /?room=<id>
       if (typeof window !== "undefined") {
@@ -484,6 +512,16 @@ export function RoomView() {
       unsubPlayback = subscribeToRoomPlayback(
         roomId,
         (media) => {
+          if (media.expiresAt) {
+            roomExpiresAtRef.current = media.expiresAt;
+            if (isRoomExpiredAt(media.expiresAt)) {
+              if (isHostRef.current) {
+                void deleteRoomCompletely(roomId, authUser.uid, true);
+              }
+              handleRoomClosedByHost();
+              return;
+            }
+          }
           if (media.hostId) {
             setCloudSyncState((prev) =>
               prev.key === syncKey ? { ...prev, hostId: media.hostId } : prev
@@ -588,8 +626,10 @@ export function RoomView() {
 
     return () => {
       cancelled = true;
+      window.clearInterval(expiryTimer);
       window.removeEventListener("beforeunload", handlePageExit);
       window.removeEventListener("pagehide", handlePageExit);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       unsubMembers?.();
       unsubPlayback?.();
       unsubQueue?.();
@@ -757,16 +797,18 @@ export function RoomView() {
     if (endingRoom) return;
     setEndingRoom(true);
     explicitlyLeavingRef.current = true;
+    memberMutedUidsRef.current = [];
+    seatMutedUidsRef.current = [];
     seatedStateRef.current = { peerUids: [], mutedPeerUids: [], amISeated: false };
     mySeatIndexRef.current = null;
     voiceMeshRef.current?.destroy();
     voiceMeshRef.current = null;
     if (activeUser) {
-      await closeRoom(room.id, activeUser.uid, room.seats);
+      await deleteRoomCompletely(room.id, activeUser.uid, false, room.seats);
     }
     setEndingRoom(false);
     setConfirmEndOpen(false);
-    showToast("Room ended", "info");
+    showToast("This room has ended", "info");
     router.push("/");
   };
 
@@ -1382,8 +1424,11 @@ export function RoomView() {
             <YouTubePlayer
               playback={room.playback}
               queue={room.queue}
+              roomTitle={room.settings.title}
               volume={state.audio.videoVolume}
               muted={state.audio.videoMuted}
+              voiceVolume={state.audio.voiceVolume}
+              voiceMuted={state.audio.voiceMuted}
               isHost={isHost}
               isSyncedRoom={isSyncedRoom}
               onOpenPicker={() => openPicker("search")}
@@ -1394,6 +1439,18 @@ export function RoomView() {
               onPrev={handlePrevVideo}
               onNext={handleNextVideo}
               onOpenVolume={() => setVolumeOpen(true)}
+              onVideoVolumeChange={(val) =>
+                updateAudio({ videoVolume: val, videoMuted: val === 0 })
+              }
+              onVideoMuteToggle={() =>
+                updateAudio({ videoMuted: !state.audio.videoMuted })
+              }
+              onVoiceVolumeChange={(val) =>
+                updateAudio({ voiceVolume: val, voiceMuted: val === 0 })
+              }
+              onVoiceMuteToggle={() =>
+                updateAudio({ voiceMuted: !state.audio.voiceMuted })
+              }
             />
 
             <VoiceStage

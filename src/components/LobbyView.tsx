@@ -27,9 +27,11 @@ import { JoinRoomModal } from "@/components/JoinRoomModal";
 import { SearchModal } from "@/components/SearchModal";
 import { PinPromptModal } from "@/components/PinPromptModal";
 import {
+  deleteRoomCompletely,
   ensureRoomAuthUser,
   extractRoomIdFromInput,
   isAlreadyRoomMemberOrHost,
+  isRoomExpiredAt,
   joinPrivateRoomWithPassword,
   lookupExistingRoom,
   subscribeToActiveLiveRooms,
@@ -100,11 +102,20 @@ export function LobbyView() {
   const mobileProfileMenuRef = useRef<HTMLDivElement>(null);
   const desktopProfileMenuRef = useRef<HTMLDivElement>(null);
   const checkedRoomParamRef = useRef<string | null>(null);
+  const cleanedExpiredIdsRef = useRef<Set<string>>(new Set());
 
-  // Real-time subscription to active Firestore rooms ONLY (never mock/sample rooms)
+  // Real-time subscription to active, non-expired Firestore rooms ONLY (never mock/sample rooms)
   useEffect(() => {
     let cancelled = false;
     let unsub: (() => void) | null = null;
+
+    const cleanupExpiredOnce = (ids: string[]) => {
+      for (const id of ids) {
+        if (cleanedExpiredIdsRef.current.has(id)) continue;
+        cleanedExpiredIdsRef.current.add(id);
+        void deleteRoomCompletely(id, user?.uid ?? "", true);
+      }
+    };
 
     void (async () => {
       const authUser = user ?? (await ensureRoomAuthUser());
@@ -115,12 +126,36 @@ export function LobbyView() {
         },
         () => {
           if (!cancelled) setLiveRooms([]);
+        },
+        (expiredIds) => {
+          if (!cancelled) cleanupExpiredOnce(expiredIds);
         }
       );
     })();
 
+    const expiryTimer = window.setInterval(() => {
+      const nowMs = Date.now();
+      setLiveRooms((prev) => {
+        const expiredIds: string[] = [];
+        const active: RoomDirectoryInfo[] = [];
+        for (const r of prev) {
+          if (isRoomExpiredAt(r.expiresAt, nowMs)) {
+            expiredIds.push(r.roomId);
+          } else {
+            active.push(r);
+          }
+        }
+        if (expiredIds.length > 0) {
+          cleanupExpiredOnce(expiredIds);
+          return active;
+        }
+        return prev;
+      });
+    }, 30000);
+
     return () => {
       cancelled = true;
+      window.clearInterval(expiryTimer);
       unsub?.();
     };
   }, [user]);
@@ -213,42 +248,29 @@ export function LobbyView() {
     Number(state.dailyTasks.checkRanking) +
     Number(state.dailyTasks.joinVideoRoom);
 
-  const filteredRooms = useMemo(() => {
-    let base = state.rooms;
+  const filteredLiveRooms = useMemo(() => {
+    let base = liveRooms;
     if (category !== "All") {
       if (category === "Video") {
-        base = base.filter(
-          (r) => r.settings.mode === "Video" || r.queue.length > 0
-        );
+        base = base.filter((r) => r.mode === "Video");
       } else {
-        base = base.filter((r) => r.settings.tag === category);
+        base = base.filter((r) => r.tag === category);
       }
     }
     const q = searchQuery.trim().toLowerCase();
     if (q) {
       base = base.filter(
         (r) =>
-          r.settings.title.toLowerCase().includes(q) ||
+          r.title.toLowerCase().includes(q) ||
           r.hostName.toLowerCase().includes(q) ||
-          r.id.includes(q) ||
-          r.settings.tag.toLowerCase().includes(q)
+          r.roomId.includes(q) ||
+          r.tag.toLowerCase().includes(q)
       );
     }
     return base;
-  }, [state.rooms, category, searchQuery]);
+  }, [liveRooms, category, searchQuery]);
 
-  const featuredVideoRoom = useMemo(() => {
-    return (
-      state.rooms.find((r) => r.isFeatured) ??
-      state.rooms.find((r) => r.settings.mode === "Video") ??
-      state.rooms[0] ??
-      null
-    );
-  }, [state.rooms]);
-
-  const activeStudyRoom = useMemo(() => {
-    return state.rooms.find((r) => r.id === "7428193") ?? state.rooms[1] ?? state.rooms[0] ?? null;
-  }, [state.rooms]);
+  const primaryLiveRoom = liveRooms[0] ?? null;
 
   const closeModal = () => setModal(null);
 
@@ -442,7 +464,7 @@ export function LobbyView() {
             >
               <span className="flex items-center gap-3">
                 <BookOpen className="w-5 h-5 shrink-0" />
-                <span>Study Room</span>
+                <span>Live Room</span>
               </span>
             </button>
 
@@ -975,7 +997,7 @@ export function LobbyView() {
                   onClick={() =>
                     openInfoModal(
                       "Friends Online",
-                      "Active Study Buddies:\n\n• Ananya — In Study Room\n• Rohan — In Video Room\n• Sneha — Online now",
+                      "Active Study Buddies:\n\n• Ananya — In Live Room\n• Rohan — In Video Room\n• Sneha — Online now",
                       "👥",
                       "linear-gradient(135deg,#10b981,#06b6d4)"
                     )
@@ -1007,7 +1029,7 @@ export function LobbyView() {
                     className="inline-flex items-center gap-1.5 bg-white dark:bg-white/10 border border-slate-200/90 dark:border-white/15 rounded-full px-4 py-2 text-[13px] font-semibold text-slate-700 dark:text-slate-100 shadow-sm active:scale-95 transition"
                   >
                     <span>📚</span>
-                    <span>Study Room</span>
+                    <span>Live Room</span>
                   </button>
                 </div>
 
@@ -1126,7 +1148,7 @@ export function LobbyView() {
                   onClick={() =>
                     openInfoModal(
                       "Friends Online",
-                      "Active Study Buddies:\n\n• Ananya — In Study Room\n• Rohan — In Video Room\n• Sneha — Online now",
+                      "Active Study Buddies:\n\n• Ananya — In Live Room\n• Rohan — In Video Room\n• Sneha — Online now",
                       "👥",
                       "linear-gradient(135deg,#10b981,#06b6d4)"
                     )
@@ -1147,7 +1169,7 @@ export function LobbyView() {
                 </button>
               </div>
 
-              {/* DESKTOP (md+ >= 768px): Section Header Study + Study Room Button */}
+              {/* DESKTOP (md+ >= 768px): Section Header Study + Live Room Button */}
               <div className="hidden md:flex items-center justify-between gap-4 pt-2 flex-wrap">
                 <div>
                   <h2 className="font-display text-2xl xl:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
@@ -1163,7 +1185,7 @@ export function LobbyView() {
                   className="flex items-center gap-2 bg-gradient-to-r from-[#0B1942] to-blue-700 dark:from-cyan-500 dark:to-blue-600 text-white font-display font-semibold text-xs xl:text-sm px-4 xl:px-5 py-2 xl:py-2.5 rounded-2xl shadow-md hover:scale-105 active:scale-95 transition"
                 >
                   <BookOpen className="w-4 h-4" />
-                  <span>Study Room</span>
+                  <span>Live Room</span>
                 </button>
               </div>
 
@@ -1283,7 +1305,7 @@ export function LobbyView() {
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <h2 className="font-display text-2xl sm:text-3xl font-bold">
-                    Study Room
+                    Live Room
                   </h2>
                   <p className="text-sm text-slate-500 dark:text-slate-400">
                     Pick a live room or create your own focus session
@@ -1320,42 +1342,69 @@ export function LobbyView() {
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {filteredRooms.length === 0 ? (
-                  <div className="md:col-span-2 rounded-3xl p-10 text-center bg-white dark:bg-white/5 border border-slate-200/70 dark:border-white/10">
+                {filteredLiveRooms.length === 0 ? (
+                  <div className="md:col-span-2 rounded-3xl p-10 text-center bg-white dark:bg-white/5 border border-slate-200/70 dark:border-white/10 space-y-3">
                     <p className="font-display font-bold text-lg text-slate-800 dark:text-white">
-                      No rooms match this search
+                      No active live rooms right now
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCategory("All");
-                        setSearchQuery("");
-                      }}
-                      className="mt-3 text-sm font-bold text-blue-600 dark:text-cyan-400"
-                    >
-                      Reset filters
-                    </button>
+                    <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                      {category !== "All" || searchQuery.trim()
+                        ? "Try resetting filters or start your own live room."
+                        : "Be the first to host a live video or voice room!"}
+                    </p>
+                    <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                      {(category !== "All" || searchQuery.trim()) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCategory("All");
+                            setSearchQuery("");
+                          }}
+                          className="h-9 px-4 rounded-full bg-slate-100 dark:bg-white/10 text-xs font-bold text-slate-700 dark:text-slate-200"
+                        >
+                          Reset filters
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleOpenCreate("Video")}
+                        className="h-9 px-4 rounded-full bg-gradient-to-r from-cyan-500 to-blue-600 text-xs font-bold text-white shadow-sm"
+                      >
+                        + Create Room
+                      </button>
+                    </div>
                   </div>
                 ) : (
-                  filteredRooms.map((room, idx) => (
+                  filteredLiveRooms.map((liveRoom, idx) => (
                     <button
-                      key={room.id}
+                      key={liveRoom.roomId}
                       type="button"
-                      onClick={() => openRoomModal(room, idx)}
+                      onClick={() => void handleClickLiveRoom(liveRoom)}
                       className="text-left cursor-pointer rounded-3xl p-6 text-white shadow-[0_10px_25px_-5px_rgba(15,23,42,0.12)] hover:-translate-y-1 transition-all flex items-center justify-between gap-3"
                       style={{
                         background: STUDY_GRADIENTS[idx % STUDY_GRADIENTS.length],
                       }}
                     >
                       <div className="min-w-0 flex-1">
-                        <span className="inline-block text-[11px] font-bold uppercase tracking-wider bg-white/20 px-2.5 py-0.5 rounded-full">
-                          {room.viewerCount} Online
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider bg-white/20 px-2.5 py-0.5 rounded-full">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-300 animate-pulse" />
+                            LIVE
+                          </span>
+                          {liveRoom.isPrivate && (
+                            <span
+                              title="Private room — 4-digit PIN required"
+                              className="inline-flex items-center justify-center w-6 h-5 rounded-full bg-amber-300/25 border border-amber-200/40"
+                            >
+                              <Lock className="w-3 h-3 text-amber-200" />
+                            </span>
+                          )}
+                        </div>
                         <h3 className="font-display text-xl font-bold mt-2 truncate">
-                          {room.settings.title}
+                          {liveRoom.title}
                         </h3>
                         <p className="text-xs text-white/85 mt-1 truncate">
-                          Host: {room.hostName} • {room.settings.tag} • ID: {room.id}
+                          Host: {liveRoom.hostName} • {liveRoom.tag} • ID: {liveRoom.roomId}
                         </p>
                       </div>
                       <span className="text-5xl shrink-0 select-none">
@@ -1382,7 +1431,7 @@ export function LobbyView() {
                 </h3>
                 <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
                   Connect with learners preparing for the same goals. Join live Video
-                  Rooms and Study Rooms tailored for focus.
+                  Rooms and Live Rooms tailored for focus.
                 </p>
                 <div className="pt-1 flex flex-wrap justify-center gap-3">
                   <button
@@ -1390,7 +1439,7 @@ export function LobbyView() {
                     onClick={() => switchTab("study")}
                     className="inline-flex items-center gap-2 bg-gradient-to-r from-cyan-500 to-blue-600 text-white font-display font-bold text-sm px-6 py-2.5 rounded-2xl shadow-md hover:scale-105 transition"
                   >
-                    Browse Study Rooms
+                    Browse Live Rooms
                   </button>
                   <button
                     type="button"
@@ -1464,7 +1513,7 @@ export function LobbyView() {
                   onClick={() => handleOpenCreate("Video")}
                   className="w-full px-5 py-4 flex items-center justify-between text-sm font-semibold hover:bg-slate-50 dark:hover:bg-white/5 transition"
                 >
-                  <span>Create a Study / Video Room</span>
+                  <span>Create a Live / Video Room</span>
                   <Plus className="w-4 h-4 text-blue-600 dark:text-cyan-400" />
                 </button>
               </div>
@@ -1475,33 +1524,41 @@ export function LobbyView() {
 
       {/* 3. RIGHT CONTEXTUAL SIDEBAR (Desktop >= 768px, proportional width on md/lg/xl) */}
       <aside className="hidden md:flex flex-col w-[210px] lg:w-[255px] xl:w-[300px] shrink-0 sticky top-0 h-screen overflow-y-auto border-l border-slate-200/70 dark:border-white/10 bg-white/70 dark:bg-[#0B132B]/70 backdrop-blur-xl p-3 lg:p-4 xl:p-5 space-y-5 xl:space-y-6">
-        {/* Active Study Room Status Card */}
+        {/* Active Live Room Status Card */}
         <div className="rounded-3xl p-4 xl:p-5 bg-gradient-to-br from-sky-500 to-blue-600 text-white shadow-[0_10px_25px_-5px_rgba(15,23,42,0.14)] space-y-3">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <span className="text-[10px] xl:text-[11px] font-bold uppercase tracking-wider bg-white/20 px-2.5 py-0.5 rounded-full flex items-center gap-1.5 whitespace-nowrap shrink-0">
-              <span className="w-2 h-2 rounded-full bg-emerald-300 animate-pulse" />
-              Live Now
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  primaryLiveRoom ? "bg-emerald-300 animate-pulse" : "bg-white/60"
+                }`}
+              />
+              {primaryLiveRoom ? "Live Now" : "Live Rooms"}
             </span>
             <span className="text-[11px] xl:text-xs font-semibold text-white/90 whitespace-nowrap shrink-0">
-              {activeStudyRoom?.viewerCount ?? 18} online
+              {liveRooms.length} active
             </span>
           </div>
           <div>
-            <h3 className="font-display text-lg font-bold">Active Study Room</h3>
+            <h3 className="font-display text-lg font-bold">
+              {primaryLiveRoom ? "Active Live Room" : "No Live Rooms Yet"}
+            </h3>
             <p className="text-xs text-white/85 mt-0.5 truncate">
-              {activeStudyRoom?.settings.title ?? "Deep Focus Pomodoro • 50/10"}
+              {primaryLiveRoom
+                ? primaryLiveRoom.title
+                : "No active live rooms right now"}
             </p>
           </div>
           <button
             type="button"
             onClick={() =>
-              activeStudyRoom
-                ? openRoomModal(activeStudyRoom, 0)
+              primaryLiveRoom
+                ? void handleClickLiveRoom(primaryLiveRoom)
                 : handleOpenCreate("Video")
             }
             className="w-full py-2.5 rounded-xl bg-white text-blue-700 font-display font-bold text-sm hover:bg-sky-50 active:scale-95 transition shadow-sm"
           >
-            Enter Room
+            {primaryLiveRoom ? "Enter Room" : "Create Room"}
           </button>
         </div>
 
@@ -1564,8 +1621,8 @@ export function LobbyView() {
               <button
                 type="button"
                 onClick={() =>
-                  featuredVideoRoom
-                    ? openRoomModal(featuredVideoRoom, 4)
+                  primaryLiveRoom
+                    ? void handleClickLiveRoom(primaryLiveRoom)
                     : handleOpenCreate("Video")
                 }
                 className={`w-full text-left flex items-center gap-2.5 transition ${
@@ -1609,20 +1666,20 @@ export function LobbyView() {
                     Ananya
                   </p>
                   <p className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium">
-                    In Study Room
+                    In Live Room
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() =>
-                  activeStudyRoom
-                    ? openRoomModal(activeStudyRoom, 0)
+                  primaryLiveRoom
+                    ? void handleClickLiveRoom(primaryLiveRoom)
                     : handleOpenCreate("Video")
                 }
                 className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-sky-50 dark:bg-cyan-500/15 text-blue-600 dark:text-cyan-300 hover:bg-sky-100 transition"
               >
-                Join
+                {primaryLiveRoom ? "Join" : "Host"}
               </button>
             </div>
 
@@ -1649,13 +1706,13 @@ export function LobbyView() {
               <button
                 type="button"
                 onClick={() =>
-                  featuredVideoRoom
-                    ? openRoomModal(featuredVideoRoom, 4)
+                  primaryLiveRoom
+                    ? void handleClickLiveRoom(primaryLiveRoom)
                     : handleOpenCreate("Video")
                 }
                 className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-sky-50 dark:bg-cyan-500/15 text-blue-600 dark:text-cyan-300 hover:bg-sky-100 transition"
               >
-                Join
+                {primaryLiveRoom ? "Join" : "Host"}
               </button>
             </div>
 
@@ -1732,7 +1789,7 @@ export function LobbyView() {
           >
             <span className="absolute top-0.5 right-6 w-2 h-2 rounded-full bg-rose-500" />
             <span className="text-xl leading-none">📚</span>
-            <span className="text-[10px] font-semibold">Study Room</span>
+            <span className="text-[10px] font-semibold">Live Room</span>
           </button>
 
           <button
@@ -1855,6 +1912,7 @@ export function LobbyView() {
 
       <SearchModal
         open={searchOpen}
+        liveRooms={liveRooms}
         onClose={() => setSearchOpen(false)}
         onSelectRoom={(room) => openRoomModal(room, 0)}
         onJoinRoomId={(id) => router.push(`/room/${id}`)}

@@ -135,22 +135,49 @@ export class RoomVoiceMesh {
     });
   }
 
+  private stopLocalAudio(): void {
+    try {
+      this.localSource?.disconnect();
+    } catch {
+      // ignore
+    }
+    this.localSource = null;
+    this.localAnalyser = null;
+    this.localData = null;
+
+    if (this.localStream) {
+      this.localStream.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch {
+          // ignore
+        }
+      });
+      this.localStream = null;
+    }
+
+    this.peers.forEach(({ pc }) => {
+      for (const sender of pc.getSenders()) {
+        if (sender.track?.kind === "audio") {
+          void sender.replaceTrack(null).catch(() => undefined);
+        }
+      }
+    });
+
+    this.reportSpeaking(false);
+  }
+
   async setMicMuted(muted: boolean): Promise<boolean> {
     this.micMuted = muted;
     if (muted) {
-      this.localStream?.getAudioTracks().forEach((track) => {
-        track.enabled = false;
-      });
-      this.reportSpeaking(false);
+      this.stopLocalAudio();
       return true;
     }
 
     const ok = await this.ensureLocalAudio();
     if (!ok || this.micMuted || this.destroyed) {
       if (!ok) this.micMuted = true;
-      this.localStream?.getAudioTracks().forEach((track) => {
-        track.enabled = false;
-      });
+      this.stopLocalAudio();
       return false;
     }
 
@@ -178,7 +205,7 @@ export class RoomVoiceMesh {
 
     if (!amISeated) {
       this.stopSignalListener();
-      this.reportSpeaking(false);
+      this.stopLocalAudio();
       return;
     }
 
@@ -202,14 +229,8 @@ export class RoomVoiceMesh {
       window.clearInterval(this.analyserTimer);
       this.analyserTimer = null;
     }
-    try {
-      this.localSource?.disconnect();
-    } catch {
-      // ignore
-    }
-    this.localSource = null;
-    this.localAnalyser = null;
-    this.localData = null;
+
+    this.stopLocalAudio();
 
     for (const uid of Array.from(this.peers.keys())) {
       this.closePeer(uid);
@@ -221,14 +242,15 @@ export class RoomVoiceMesh {
       // ignore
     }
     this.audioContext = null;
-
-    this.localStream?.getTracks().forEach((t) => t.stop());
-    this.localStream = null;
-    this.reportSpeaking(false);
   }
 
   private async ensureLocalAudio(): Promise<boolean> {
-    if (this.localStream) return true;
+    if (
+      this.localStream &&
+      this.localStream.getAudioTracks().some((t) => t.readyState === "live")
+    ) {
+      return true;
+    }
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
       this.onError?.("Microphone access is not supported in this browser.");
       return false;
@@ -241,36 +263,35 @@ export class RoomVoiceMesh {
           autoGainControl: true,
         },
       });
-      if (this.destroyed) {
+      if (this.destroyed || this.micMuted || !this.amISeated) {
         stream.getTracks().forEach((t) => t.stop());
         return false;
       }
-      if (this.micMuted) {
-        stream.getAudioTracks().forEach((t) => {
-          t.enabled = false;
-        });
-      }
       this.localStream = stream;
 
-      // Attach local audio track to all existing peer connections & renegotiate with EVERY peer
-      for (const [peerUid, entry] of this.peers.entries()) {
-        const audioTrack = stream.getAudioTracks()[0];
-        if (!audioTrack) continue;
-        const audioTransceiver = entry.pc
-          .getTransceivers()
-          .find((t) => t.receiver.track?.kind === "audio" || t.sender.track?.kind === "audio");
-        if (audioTransceiver) {
-          audioTransceiver.direction = "sendrecv";
-          await audioTransceiver.sender.replaceTrack(audioTrack);
-        } else {
-          const alreadyAdded = entry.pc
-            .getSenders()
-            .some((s) => s.track && s.track.id === audioTrack.id);
-          if (!alreadyAdded) {
+      // Re-attach fresh audio track to every existing peer sender cleanly
+      const audioTrack = stream.getAudioTracks()[0];
+      if (audioTrack) {
+        for (const [peerUid, entry] of this.peers.entries()) {
+          const audioTransceiver = entry.pc
+            .getTransceivers()
+            .find(
+              (t) =>
+                t.receiver.track?.kind === "audio" ||
+                t.sender.track?.kind === "audio"
+            );
+          if (audioTransceiver) {
+            const needsOffer = audioTransceiver.direction !== "sendrecv";
+            audioTransceiver.direction = "sendrecv";
+            await audioTransceiver.sender.replaceTrack(audioTrack).catch(() => undefined);
+            if (needsOffer) {
+              void this.createAndSendOffer(peerUid, entry);
+            }
+          } else {
             entry.pc.addTrack(audioTrack, stream);
+            void this.createAndSendOffer(peerUid, entry);
           }
         }
-        void this.createAndSendOffer(peerUid, entry);
       }
 
       this.attachLocalAnalyser(stream);
@@ -424,9 +445,9 @@ export class RoomVoiceMesh {
         pc.addTrack(track, this.localStream!);
       });
     } else {
-      // Receive remote voice even before the user enables their mic
+      // Pre-allocate sendrecv audio transceiver so unmuting later only needs replaceTrack()
       try {
-        pc.addTransceiver("audio", { direction: "recvonly" });
+        pc.addTransceiver("audio", { direction: "sendrecv" });
       } catch {
         // ignore older browsers
       }

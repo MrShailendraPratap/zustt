@@ -1,11 +1,13 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Play,
   Pause,
   SkipBack,
   SkipForward,
+  RotateCcw,
+  RotateCw,
   ListMusic,
   Plus,
   TvMinimalPlay,
@@ -15,6 +17,8 @@ import {
   Lock,
   Maximize2,
   Minimize2,
+  PictureInPicture2,
+  Mic,
 } from "lucide-react";
 import type { PlaybackQuality, PlaybackState, VideoItem } from "@/types/room";
 
@@ -22,7 +26,11 @@ interface YTPlayerInstance {
   destroy: () => void;
   playVideo: () => void;
   pauseVideo: () => void;
-  loadVideoById: (id: string) => void;
+  loadVideoById: (
+    config:
+      | string
+      | { videoId: string; startSeconds?: number; suggestedQuality?: PlaybackQuality }
+  ) => void;
   loadPlaylist: (config: { list: string; listType: "playlist"; index?: number }) => void;
   playVideoAt: (index: number) => void;
   nextVideo: () => void;
@@ -109,8 +117,11 @@ function loadYouTubeIframeApi(): Promise<YTNamespace | null> {
 interface YouTubePlayerProps {
   playback: PlaybackState;
   queue: VideoItem[];
+  roomTitle?: string;
   volume: number;
   muted: boolean;
+  voiceVolume?: number;
+  voiceMuted?: boolean;
   isHost?: boolean;
   isSyncedRoom?: boolean;
   onOpenPicker: () => void;
@@ -121,13 +132,20 @@ interface YouTubePlayerProps {
   onPrev: () => void;
   onNext: () => void;
   onOpenVolume: () => void;
+  onVideoVolumeChange?: (volume: number) => void;
+  onVideoMuteToggle?: () => void;
+  onVoiceVolumeChange?: (volume: number) => void;
+  onVoiceMuteToggle?: () => void;
 }
 
 export function YouTubePlayer({
   playback,
   queue,
+  roomTitle = "Zustt Live Room",
   volume,
   muted,
+  voiceVolume = 85,
+  voiceMuted = false,
   isHost = true,
   isSyncedRoom = false,
   onOpenPicker,
@@ -138,10 +156,17 @@ export function YouTubePlayer({
   onPrev,
   onNext,
   onOpenVolume,
+  onVideoVolumeChange,
+  onVideoMuteToggle,
+  onVoiceVolumeChange,
+  onVoiceMuteToggle,
 }: YouTubePlayerProps) {
   const playerContainerRef = useRef<HTMLDivElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<YTPlayerInstance | null>(null);
+  const volumePopoverRef = useRef<HTMLDivElement | null>(null);
+  const hideTimerRef = useRef<number | null>(null);
+  const suppressQualityStateUntilRef = useRef<number>(0);
   const loadedSourceKeyRef = useRef<string | null>(null);
   const lastReportedTimeRef = useRef<number>(0);
   const lastReportedAtRef = useRef<number>(0);
@@ -152,6 +177,9 @@ export function YouTubePlayer({
   const [displayTime, setDisplayTime] = useState(0);
   const [durationSec, setDurationSec] = useState(0);
   const [isScrubbing, setIsScrubbing] = useState(false);
+  const [controlsVisible, setControlsVisible] = useState(false);
+  const [volumePopoverOpen, setVolumePopoverOpen] = useState(false);
+  const [pipHintOpen, setPipHintOpen] = useState(false);
 
   const controlsLocked = isSyncedRoom && !isHost;
 
@@ -380,6 +408,9 @@ export function YouTubePlayer({
             }
             if (isSyncedRef.current && !isHostRef.current) {
               // Non-hosts stay strictly synced with the host's Firestore state
+              return;
+            }
+            if (Date.now() < suppressQualityStateUntilRef.current) {
               return;
             }
             let currentSec = 0;
@@ -630,6 +661,193 @@ export function YouTubePlayer({
     }
   };
 
+  // Auto-hide YouTube-style overlay controls after 3 seconds of inactivity
+  const clearHideTimer = useCallback(() => {
+    if (hideTimerRef.current !== null) {
+      window.clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+  }, []);
+
+  const revealOverlay = useCallback(() => {
+    setControlsVisible(true);
+    clearHideTimer();
+    if (!volumePopoverOpen && !pipHintOpen) {
+      hideTimerRef.current = window.setTimeout(() => {
+        setControlsVisible(false);
+        hideTimerRef.current = null;
+      }, 3000);
+    }
+  }, [clearHideTimer, volumePopoverOpen, pipHintOpen]);
+
+  useEffect(() => {
+    if (volumePopoverOpen || pipHintOpen) {
+      clearHideTimer();
+    } else if (controlsVisible) {
+      hideTimerRef.current = window.setTimeout(() => {
+        setControlsVisible(false);
+        hideTimerRef.current = null;
+      }, 3000);
+    }
+    return clearHideTimer;
+  }, [volumePopoverOpen, pipHintOpen, controlsVisible, clearHideTimer]);
+
+  // Close floating volume popover on outside click
+  useEffect(() => {
+    if (!volumePopoverOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (volumePopoverRef.current?.contains(e.target as Node)) return;
+      setVolumePopoverOpen(false);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [volumePopoverOpen]);
+
+  const handleSeekDelta = useCallback(
+    (deltaSeconds: number) => {
+      if (!playerRef.current || !hasAnyMedia) return;
+      if (controlsLocked) return;
+      let current = displayTime;
+      try {
+        current = playerRef.current.getCurrentTime?.() ?? displayTime;
+      } catch {
+        current = displayTime;
+      }
+      const maxDur = durationSec > 0 ? durationSec : Number.POSITIVE_INFINITY;
+      const target = Math.max(0, Math.min(maxDur, current + deltaSeconds));
+      setEndedSourceKey(null);
+      setDisplayTime(target);
+      try {
+        playerRef.current.seekTo(target, true);
+      } catch {
+        // ignore
+      }
+      lastReportedTimeRef.current = target;
+      lastReportedAtRef.current = Date.now();
+      onSeekRef.current?.(target);
+      revealOverlay();
+    },
+    [hasAnyMedia, controlsLocked, displayTime, durationSec, revealOverlay]
+  );
+
+  const handleApplyQuality = useCallback(
+    (next: PlaybackQuality) => {
+      setLocalQuality(next);
+      onQualityChange?.(next);
+      const player = playerRef.current;
+      if (!player || !playerReady) return;
+      try {
+        player.setPlaybackQuality(next);
+      } catch {
+        // ignore
+      }
+      // YouTube frequently ignores setPlaybackQuality on an existing buffer;
+      // reload at currentTime with suggestedQuality so the choice applies immediately
+      // while preserving play/pause state locally without updating Firestore.
+      if (!hasNativePlaylist && playback.currentVideoId) {
+        const wasPlaying = isPlayingRef.current;
+        let currentSec = 0;
+        try {
+          currentSec = Math.max(0, player.getCurrentTime?.() ?? displayTime);
+        } catch {
+          currentSec = Math.max(0, displayTime);
+        }
+        suppressQualityStateUntilRef.current = Date.now() + 900;
+        try {
+          player.loadVideoById({
+            videoId: playback.currentVideoId,
+            startSeconds: currentSec,
+            suggestedQuality: next,
+          });
+          if (!wasPlaying) {
+            window.setTimeout(() => {
+              if (!isPlayingRef.current) {
+                try {
+                  playerRef.current?.pauseVideo();
+                } catch {
+                  // ignore
+                }
+              }
+            }, 150);
+          }
+        } catch {
+          // ignore
+        }
+      }
+    },
+    [playerReady, hasNativePlaylist, playback.currentVideoId, displayTime, onQualityChange]
+  );
+
+  // Media Session API for lock-screen / background playback controls
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    const ms = navigator.mediaSession;
+    try {
+      if (hasAnyMedia && currentVideo && typeof MediaMetadata !== "undefined") {
+        ms.metadata = new MediaMetadata({
+          title: currentVideo.title,
+          artist: roomTitle,
+          album: "Zustt Live Room",
+          artwork: [
+            {
+              src: "/icons/zustt-logo.png",
+              sizes: "512x512",
+              type: "image/png",
+            },
+          ],
+        });
+      }
+      ms.playbackState = playback.isPlaying ? "playing" : "paused";
+    } catch {
+      // ignore unsupported MediaMetadata
+    }
+
+    const safeSetHandler = (
+      action: MediaSessionAction,
+      handler: MediaSessionActionHandler | null
+    ) => {
+      try {
+        ms.setActionHandler(action, handler);
+      } catch {
+        // ignore unsupported action
+      }
+    };
+
+    safeSetHandler("play", () => {
+      if (isSyncedRef.current && !isHostRef.current) return;
+      let sec: number | undefined;
+      try {
+        sec = playerRef.current?.getCurrentTime?.();
+      } catch {
+        sec = undefined;
+      }
+      onTogglePlayRef.current(true, sec);
+    });
+    safeSetHandler("pause", () => {
+      if (isSyncedRef.current && !isHostRef.current) return;
+      let sec: number | undefined;
+      try {
+        sec = playerRef.current?.getCurrentTime?.();
+      } catch {
+        sec = undefined;
+      }
+      onTogglePlayRef.current(false, sec);
+    });
+    safeSetHandler("seekbackward", () => {
+      handleSeekDelta(-10);
+    });
+    safeSetHandler("seekforward", () => {
+      handleSeekDelta(10);
+    });
+
+    return () => {
+      safeSetHandler("play", null);
+      safeSetHandler("pause", null);
+      safeSetHandler("seekbackward", null);
+      safeSetHandler("seekforward", null);
+    };
+  }, [hasAnyMedia, currentVideo, roomTitle, playback.isPlaying, handleSeekDelta]);
+
   const fallbackEmbedSrc = hasNativePlaylist && activePlaylistId
     ? `https://www.youtube.com/embed/videoseries?list=${encodeURIComponent(
         activePlaylistId
@@ -660,6 +878,13 @@ export function YouTubePlayer({
       {/* Player Stage */}
       <div
         ref={playerContainerRef}
+        onMouseMove={() => hasAnyMedia && revealOverlay()}
+        onMouseLeave={() => {
+          if (!volumePopoverOpen && !pipHintOpen) {
+            clearHideTimer();
+            setControlsVisible(false);
+          }
+        }}
         className="youtube-player-stage relative aspect-video w-full bg-slate-900 select-none"
       >
         {hasAnyMedia ? (
@@ -680,6 +905,8 @@ export function YouTubePlayer({
             <div
               aria-label={controlsLocked ? "Playback synced with host" : "Protected video player"}
               onContextMenu={(e) => e.preventDefault()}
+              onClick={() => revealOverlay()}
+              onTouchStart={() => revealOverlay()}
               className="absolute inset-0 z-10 pointer-events-auto bg-transparent cursor-default"
             >
               {controlsLocked && (
@@ -689,9 +916,222 @@ export function YouTubePlayer({
                 </span>
               )}
             </div>
+
+            {/* YouTube-style auto-hide overlay controls (fade out after 3s of inactivity) */}
+            <div
+              className={`absolute inset-0 z-20 flex flex-col justify-between bg-gradient-to-t from-black/65 via-black/25 to-black/55 transition-opacity duration-300 ${
+                controlsVisible || volumePopoverOpen || pipHintOpen
+                  ? "opacity-100 pointer-events-none"
+                  : "opacity-0 pointer-events-none"
+              }`}
+            >
+              {/* Center Transport: Rewind 10s / Play-Pause / Forward 10s */}
+              <div className="flex-1 flex items-center justify-center gap-5 sm:gap-8">
+                <button
+                  type="button"
+                  disabled={controlsLocked || !currentVideo}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleSeekDelta(-10);
+                  }}
+                  aria-label="Rewind 10 seconds"
+                  title={controlsLocked ? "Synced with Host" : "Back 10s"}
+                  className={`${
+                    controlsVisible || volumePopoverOpen || pipHintOpen
+                      ? "pointer-events-auto"
+                      : "pointer-events-none"
+                  } flex flex-col items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-black/55 hover:bg-black/75 disabled:opacity-35 disabled:cursor-not-allowed border border-white/20 text-white backdrop-blur-md active:scale-95 transition`}
+                >
+                  <RotateCcw className="w-4 h-4 sm:w-5 sm:h-5" />
+                  <span className="text-[9px] font-bold leading-none mt-0.5">10s</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={controlsLocked || !currentVideo}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    let sec: number | undefined;
+                    try {
+                      sec = playerRef.current?.getCurrentTime?.();
+                    } catch {
+                      sec = undefined;
+                    }
+                    if (!playback.isPlaying) setEndedSourceKey(null);
+                    onTogglePlay(!playback.isPlaying, sec);
+                    revealOverlay();
+                  }}
+                  aria-label={playback.isPlaying ? "Pause video" : "Play video"}
+                  title={controlsLocked ? "Only the host can control playback" : undefined}
+                  className={`${
+                    controlsVisible || volumePopoverOpen || pipHintOpen
+                      ? "pointer-events-auto"
+                      : "pointer-events-none"
+                  } flex items-center justify-center w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-black/65 hover:bg-black/85 disabled:opacity-40 disabled:cursor-not-allowed border border-white/30 text-white backdrop-blur-md shadow-xl active:scale-95 transition`}
+                >
+                  {playback.isPlaying ? (
+                    <Pause className="w-6 h-6 sm:w-7 sm:h-7 fill-current" />
+                  ) : (
+                    <Play className="w-6 h-6 sm:w-7 sm:h-7 fill-current ml-0.5" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={controlsLocked || !currentVideo}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleSeekDelta(10);
+                  }}
+                  aria-label="Forward 10 seconds"
+                  title={controlsLocked ? "Synced with Host" : "Forward 10s"}
+                  className={`${
+                    controlsVisible || volumePopoverOpen || pipHintOpen
+                      ? "pointer-events-auto"
+                      : "pointer-events-none"
+                  } flex flex-col items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-black/55 hover:bg-black/75 disabled:opacity-35 disabled:cursor-not-allowed border border-white/20 text-white backdrop-blur-md active:scale-95 transition`}
+                >
+                  <RotateCw className="w-4 h-4 sm:w-5 sm:h-5" />
+                  <span className="text-[9px] font-bold leading-none mt-0.5">10s</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Top-Right Controls: PiP/Background hint + Volume Slider Popover */}
+            <div
+              ref={volumePopoverRef}
+              className={`absolute top-2.5 right-2.5 z-[25] flex items-center gap-1.5 transition-opacity duration-300 ${
+                controlsVisible || volumePopoverOpen || pipHintOpen
+                  ? "opacity-100"
+                  : "opacity-0 pointer-events-none"
+              }`}
+            >
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setVolumePopoverOpen(false);
+                    setPipHintOpen((prev) => !prev);
+                    revealOverlay();
+                  }}
+                  aria-label="Background playback and mini player tip"
+                  title="Background / Mini Player tip"
+                  className="w-8 h-8 rounded-full bg-slate-950/75 hover:bg-slate-900/90 backdrop-blur-md border border-white/25 text-white flex items-center justify-center shadow-lg active:scale-95 transition"
+                >
+                  <PictureInPicture2 className="w-3.5 h-3.5 text-amber-300" />
+                </button>
+                {pipHintOpen && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="absolute right-0 mt-2 w-60 rounded-2xl bg-slate-950/95 backdrop-blur-xl border border-white/20 p-3 text-[11px] text-slate-200 leading-relaxed shadow-2xl"
+                  >
+                    <p className="font-display font-bold text-white mb-1">
+                      Background &amp; Lock-Screen Audio
+                    </p>
+                    <p>
+                      Lock-screen media controls are active when supported. On mobile Chrome, keeping YouTube audio playing with the screen fully locked may require browser background media or Picture-in-Picture mode.
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setPipHintOpen(false);
+                    setVolumePopoverOpen((prev) => !prev);
+                    revealOverlay();
+                  }}
+                  aria-label="Volume controls"
+                  title="Video & Voice Volume"
+                  className="w-8 h-8 rounded-full bg-slate-950/75 hover:bg-slate-900/90 backdrop-blur-md border border-white/25 text-white flex items-center justify-center shadow-lg active:scale-95 transition"
+                >
+                  {muted || volume === 0 ? (
+                    <VolumeX className="w-4 h-4 text-rose-400" />
+                  ) : (
+                    <Volume2 className="w-4 h-4 text-cyan-300" />
+                  )}
+                </button>
+
+                {volumePopoverOpen && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="absolute right-0 mt-2 w-56 rounded-2xl bg-slate-950/95 backdrop-blur-xl border border-white/20 p-3.5 shadow-2xl space-y-3"
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-white">
+                        <button
+                          type="button"
+                          onClick={() => (onVideoMuteToggle ? onVideoMuteToggle() : onOpenVolume())}
+                          className="inline-flex items-center gap-1.5 hover:text-cyan-300 transition"
+                        >
+                          {muted || volume === 0 ? (
+                            <VolumeX className="w-3.5 h-3.5 text-rose-400" />
+                          ) : (
+                            <Volume2 className="w-3.5 h-3.5 text-cyan-300" />
+                          )}
+                          <span>Video</span>
+                        </button>
+                        <span className="font-mono text-[10px] text-slate-300 tabular-nums">
+                          {muted ? "Muted" : `${volume}%`}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={muted ? 0 : volume}
+                        onChange={(e) =>
+                          onVideoVolumeChange?.(Number(e.target.value))
+                        }
+                        aria-label="Video volume"
+                        className="vibe-slider w-full"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5 pt-2 border-t border-white/10">
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-white">
+                        <button
+                          type="button"
+                          onClick={() => (onVoiceMuteToggle ? onVoiceMuteToggle() : onOpenVolume())}
+                          className="inline-flex items-center gap-1.5 hover:text-amber-300 transition"
+                        >
+                          <Mic
+                            className={`w-3.5 h-3.5 ${
+                              voiceMuted || voiceVolume === 0
+                                ? "text-rose-400"
+                                : "text-amber-300"
+                            }`}
+                          />
+                          <span>Voice Stage</span>
+                        </button>
+                        <span className="font-mono text-[10px] text-slate-300 tabular-nums">
+                          {voiceMuted ? "Muted" : `${voiceVolume}%`}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={voiceMuted ? 0 : voiceVolume}
+                        onChange={(e) =>
+                          onVoiceVolumeChange?.(Number(e.target.value))
+                        }
+                        aria-label="Voice stage volume"
+                        className="vibe-slider w-full"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
             {/* Solid black Zustt overlay shown when video ends so YouTube's "More videos" grid is never visible */}
             {videoEnded && (
-              <div className="absolute inset-0 z-[15] bg-black flex flex-col items-center justify-center p-6 text-center">
+              <div className="absolute inset-0 z-[30] bg-black flex flex-col items-center justify-center p-6 text-center">
                 <div className="w-12 h-12 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center text-white mb-3">
                   <TvMinimalPlay className="w-6 h-6 text-cyan-300" />
                 </div>
@@ -768,7 +1208,7 @@ export function YouTubePlayer({
           onClick={() => void handleToggleFullscreen()}
           aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen and rotate"}
           title={isFullscreen ? "Exit Fullscreen" : "Fullscreen / Rotate"}
-          className="absolute bottom-3 right-3 z-20 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full bg-slate-950/75 hover:bg-slate-900/90 backdrop-blur-md border border-white/25 text-white text-[11px] font-bold shadow-lg active:scale-95 transition-all"
+          className="absolute bottom-3 right-3 z-[35] inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full bg-slate-950/75 hover:bg-slate-900/90 backdrop-blur-md border border-white/25 text-white text-[11px] font-bold shadow-lg active:scale-95 transition-all"
         >
           {isFullscreen ? (
             <>
@@ -956,14 +1396,7 @@ export function YouTubePlayer({
             title="Video quality (for your device only)"
             value={localQuality}
             onChange={(e) => {
-              const next = e.target.value as PlaybackQuality;
-              setLocalQuality(next);
-              try {
-                playerRef.current?.setPlaybackQuality(next);
-              } catch {
-                // ignore
-              }
-              onQualityChange?.(next);
+              handleApplyQuality(e.target.value as PlaybackQuality);
             }}
             className="h-8 px-1.5 sm:px-2 rounded-full bg-white dark:bg-white/10 border border-slate-200 dark:border-white/15 text-[10px] sm:text-[11px] font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-cyan-400 cursor-pointer"
           >
